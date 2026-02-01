@@ -239,6 +239,14 @@ async def run_single_question(
     
     # Run orchestrator with tracing (with retry for transient API errors)
     max_retries = 3
+    answer = None
+    error = None
+    iterations = 0
+    total_tokens = 0
+    prompt_tokens = 0
+    completion_tokens = 0
+    agent_latency_ms = 0
+    
     for attempt in range(max_retries):
         try:
             result = await run_orchestrator(
@@ -250,59 +258,75 @@ async def run_single_question(
                 question_date=q_date,
             )
             
-            # Check if orchestrator returned an error (it catches internally)
-            if result.error:
-                error_str = result.error or "unknown error"
-                # Treat empty errors or timeouts as transient
-                is_transient = (
-                    not error_str.strip() or  # Empty error = likely timeout
-                    any(x in error_str.lower() for x in [
-                        '500', '502', '503', '504', 'rate limit', 'timeout', 
-                        'connection', 'server error', 'overloaded'
-                    ])
-                )
-                if is_transient and attempt < max_retries - 1:
-                    wait_time = (attempt + 1) * 5
-                    logger.warning(f"[Q{idx}] Transient error (attempt {attempt + 1}): {error_str[:50]}... Retrying in {wait_time}s")
-                    await asyncio.sleep(wait_time)
-                    continue
-                else:
-                    answer = result.text
-                    error = error_str
-                    iterations = result.iterations
-                    total_tokens = getattr(result, 'total_tokens', 0) or 0
-                    prompt_tokens = getattr(result, 'prompt_tokens', 0) or 0
-                    completion_tokens = getattr(result, 'completion_tokens', 0) or 0
-                    agent_latency_ms = getattr(result, 'latency_ms', 0) or 0
-                    break
-            
+            # Extract values from result
             answer = result.text
-            error = None
             iterations = result.iterations
-            # Safe token extraction (never crash on missing fields)
             total_tokens = getattr(result, 'total_tokens', 0) or 0
             prompt_tokens = getattr(result, 'prompt_tokens', 0) or 0
             completion_tokens = getattr(result, 'completion_tokens', 0) or 0
             agent_latency_ms = getattr(result, 'latency_ms', 0) or 0
-            break  # Success, exit retry loop
+            
+            # Check if orchestrator returned an error (it catches internally)
+            # Also check for answers that look like errors or have 0 tokens (timeout signature)
+            has_error = bool(result.error)
+            looks_like_timeout = (total_tokens == 0 and iterations <= 1)
+            answer_is_error = answer and answer.startswith("Error:")
+            
+            if has_error or looks_like_timeout or answer_is_error:
+                error_str = result.error or answer or "unknown error (0 tokens, possible timeout)"
+                
+                # Determine if this is a transient/retryable error
+                is_transient = (
+                    looks_like_timeout or  # 0 tokens = likely timeout
+                    not error_str.strip() or  # Empty error = likely timeout
+                    any(x in error_str.lower() for x in [
+                        '500', '502', '503', '504', 'rate limit', 'timeout', 
+                        'connection', 'server error', 'overloaded', 'timed out',
+                        'read timeout', 'connect timeout', 'httpx'
+                    ])
+                )
+                
+                if is_transient and attempt < max_retries - 1:
+                    wait_time = (attempt + 1) * 10  # 10s, 20s backoff (longer for timeouts)
+                    logger.warning(f"[Q{idx}] Transient error (attempt {attempt + 1}/{max_retries}): {error_str[:80]}... Retrying in {wait_time}s")
+                    await asyncio.sleep(wait_time)
+                    # Clear trace dir for retry
+                    trace_dir = f"data/benchmark_traces/{run_id}/q{idx}"
+                    if os.path.exists(trace_dir):
+                        shutil.rmtree(trace_dir, ignore_errors=True)
+                    continue
+                else:
+                    error = error_str
+                    break
+            
+            # Success - no error
+            error = None
+            break
+            
         except Exception as e:
             error_str = str(e)
-            # Check for transient API errors (5xx, rate limits, timeouts)
+            
+            # Determine if this is a transient/retryable error
             is_transient = (
                 not error_str.strip() or  # Empty error = likely timeout
                 any(x in error_str.lower() for x in [
                     '500', '502', '503', '504', 'rate limit', 'timeout', 
-                    'connection', 'server error', 'overloaded'
+                    'connection', 'server error', 'overloaded', 'timed out',
+                    'read timeout', 'connect timeout', 'httpx'
                 ])
             )
             
             if is_transient and attempt < max_retries - 1:
-                wait_time = (attempt + 1) * 5  # 5s, 10s backoff
-                logger.warning(f"[Q{idx}] Transient error (attempt {attempt + 1}): {error_str[:50]}... Retrying in {wait_time}s")
+                wait_time = (attempt + 1) * 10  # 10s, 20s backoff
+                logger.warning(f"[Q{idx}] Exception (attempt {attempt + 1}/{max_retries}): {error_str[:80]}... Retrying in {wait_time}s")
                 await asyncio.sleep(wait_time)
+                # Clear trace dir for retry
+                trace_dir = f"data/benchmark_traces/{run_id}/q{idx}"
+                if os.path.exists(trace_dir):
+                    shutil.rmtree(trace_dir, ignore_errors=True)
                 continue
             else:
-                logger.error(f"[Q{idx}] Orchestrator error: {e}")
+                logger.error(f"[Q{idx}] Orchestrator error (non-retryable): {e}")
                 answer = f"Error: {e}"
                 error = error_str
                 iterations = 0
