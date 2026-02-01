@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  benchmark:
+    build: .
+    container_name: dmd2-benchmark
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    volumes:
+      # Mount data directories for persistence
+      - ./data/benchmark_logs:/app/data/benchmark_logs
+      - ./data/benchmark_traces:/app/data/benchmark_traces
+      - ./data/benchmark_results:/app/data/benchmark_results
+      - ./data/benchmark_stores:/app/data/benchmark_stores
+      # Mount dataset
+      - ./data/longmemeval_50.json:/app/data/longmemeval_50.json:ro
+      - ./data/longmemeval_100.json:/app/data/longmemeval_100.json:ro
+    command: ["--questions", "100", "--dataset", "data/longmemeval_100.json"]
+    restart: "no"
