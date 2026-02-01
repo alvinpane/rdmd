@@ -145,7 +145,7 @@ async def run_subagent(
                 tool_choice="auto",
             )
         except Exception as e:
-            logger.error(f"[{agent_id}] LLM error: {e}")
+            logger.error(f"[{agent_id}] LLM error ({type(e).__name__}): {e}")
             return SubAgentResult(
                 agent_type=agent_type,
                 summary=f"Error: {e}",

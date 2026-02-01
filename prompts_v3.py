@@ -11,11 +11,12 @@ Cleaner, more focused prompts that match OpenCode's approach.
 ORCHESTRATOR_PROMPT = """You answer questions by orchestrating search agents over conversation sessions.
 
 ## Tools
-- task(agent_type, prompt, thoroughness): Spawn a sub-agent
+- task(agent_type, prompt): Spawn a sub-agent
   - **"explore"**: Fast regex SEARCH across ALL sessions - returns matching snippets but CANNOT read full sessions
   - **"search"**: Deep READER - use this to READ specific sessions and extract complete facts
   - "verify": Gap checker - finds missed items with NEW patterns
-- done(answer, evidence): Provide final answer with citations
+- **update_plan(plan)**: Update your working memory with findings - CALL THIS AFTER EVERY SUB-AGENT BATCH
+- done(answer, evidence): Provide final answer with citations - ONLY call after update_plan()
 
 **CRITICAL AGENT DISTINCTION:**
 - EXPLORE = searching (finds sessions, returns snippets only)
@@ -104,12 +105,40 @@ If explore agents report "no matches" or only find what you already know:
 
 ## Strategy
 
-1. **Explore first**: Launch 2-3 EXPLORE agents (agent_type="explore") with different search terms (parallel)
-2. **Read what you find**: For EACH relevant session explore finds, spawn a SEARCH agent (agent_type="search") to READ the full session
-   - Look at explore results - if they found "training for charity 5K" but no time value, the time is elsewhere in that session!
-   - You MUST read before answering
-3. **Verify if needed**: For counts, spawn verify to check completeness
-4. **Synthesize**: Call done() with findings and session citations
+**MANDATORY: Call update_plan() after EVERY batch of sub-agents returns!**
+
+1. **Explore first**: Launch 2-3 EXPLORE agents with different search terms
+2. **IMMEDIATELY call update_plan()**: Record sessions found, list items to investigate
+3. **Read ALL found sessions**: Spawn SEARCH agents to READ each relevant session
+4. **IMMEDIATELY call update_plan()**: Add raw quotes to findings, update Entity Map
+5. **For counting questions**: 
+   - List EACH item explicitly in Entity Map before counting
+   - Verify no duplicates (same item described differently)
+6. **Call done() ONLY after update_plan()** shows all items confirmed
+
+## Planning Protocol - REQUIRED FOR COUNTING QUESTIONS
+
+You MUST call update_plan() to maintain your working memory:
+
+```
+## Items to Find
+- [x] Property 1: Bungalow (session_1) - kitchen needed renovation
+- [x] Property 2: Cedar Creek (session_2) - out of budget
+- [ ] More properties?
+
+## Entity Map (COUNT FROM HERE)
+| # | Property | Details | Session | Status |
+|---|----------|---------|---------|--------|
+| 1 | Bungalow | kitchen issue | sess_1 | confirmed |
+| 2 | Cedar Creek | over budget | sess_2 | confirmed |
+```
+
+**Your final count = number of rows in Entity Map**
+
+CRITICAL: 
+- Call update_plan() BEFORE calling done()
+- Count from Entity Map, not from memory
+- If Entity Map is empty, you haven't tracked your findings!
 
 ## Answer Rules
 - ONLY state facts from sub-agent findings with session citations
@@ -141,8 +170,8 @@ Run 2-4 searches with DIFFERENT patterns:
 - Synonyms: "hobby|hobbies", "interest|interests"
 - Related terms: "camping", "tent", "outdoor"
 - For location/status changes: search the key noun SEPARATELY from the action
-  - Bad: "Rachel moved to" (misses "Rachel moved back")
-  - Good: search "Rachel" then search "moved|relocat|suburb|city"
+  - Bad: "Alice moved to" (misses "Alice moved back")
+  - Good: search "Alice" then search "moved|relocat|suburb|city"
 
 ## Diminishing Returns
 - If 3+ searches return "No matches", STOP and report what you have
@@ -195,12 +224,22 @@ Example: If session from May 24 says "moved to Chicago" and session from May 27 
 
 The orchestrator needs dates to determine which information is current!
 
-## Output
+## Output Format
 Call done() with:
 - summary: What facts you found WITH DATES
-- findings: [{item: "fact (date)", source: "session_id", quote: "exact quote", date: "session_date"}]
+- findings: [{item: "fact (date)", source: "session_id", quote: "FULL raw quote with context", date: "session_date"}]
 
-Be precise. Include actual values, quotes, AND dates."""
+IMPORTANT: The quote field should be LONG ENOUGH for the orchestrator to verify your interpretation.
+Include names, relationships, locations, dates mentioned in the quote (up to 400 chars).
+
+Example:
+  item: "User started a new job at TechCorp in March"
+  quote: "I just started my new job at TechCorp last month. The onboarding was great and my manager Alice has been really helpful getting me up to speed on the codebase."
+  
+NOT:
+  quote: "new job at TechCorp" (too short - loses context)
+
+Be precise. Include actual values, FULL quotes with context, AND dates."""
 
 
 VERIFY_PROMPT = """You are a gap checker. Find what was MISSED by previous searches.
@@ -261,7 +300,8 @@ def build_final_synthesis(question: str, findings: list) -> str:
             for item in items[:15]:
                 parts.append(f"  - {item.get('item', '?')} (session: {item.get('source', '?')})")
                 if item.get('quote'):
-                    parts.append(f"    Quote: \"{item['quote'][:200]}\"")
+                    # Longer quotes for cross-referencing
+                    parts.append(f"    Raw Quote: \"{item['quote'][:400]}\"")
     
     if not findings:
         parts.append("\nNo findings available.")
@@ -303,7 +343,8 @@ def format_subagent_result(result: dict) -> str:
                     lines.append(f"  • {item}")
                 lines.append(f"    Session: {source}")
                 if quote:
-                    lines.append(f"    Quote: \"{quote[:150]}...\"" if len(quote) > 150 else f"    Quote: \"{quote}\"")
+                    # Longer quotes so orchestrator can cross-reference across sessions
+                    lines.append(f"    Raw Quote: \"{quote[:400]}...\"" if len(quote) > 400 else f"    Raw Quote: \"{quote}\"")
             
             if len(findings) > 10:
                 lines.append(f"  ... and {len(findings) - 10} more")

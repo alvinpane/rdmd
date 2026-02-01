@@ -28,6 +28,7 @@ class OpenAIChatModel:
         api_key: Optional[str] = None,
         model: str = "gpt-5.2",
         timeout: float = 120.0,
+        temperature: Optional[float] = None,
     ):
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         if not self.api_key:
@@ -35,6 +36,8 @@ class OpenAIChatModel:
         self.model = model
         self.base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
         self.timeout = timeout
+        self.temperature = temperature
+        self._client: Optional[httpx.AsyncClient] = None
         self._client: Optional[httpx.AsyncClient] = None
     
     def _get_client(self) -> httpx.AsyncClient:
@@ -252,6 +255,10 @@ class OpenAIChatModel:
         elif tool_choice == "none":
             payload["tool_choice"] = "none"
         # "auto" is the default, no need to set
+        
+        # Add temperature if specified
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
         
         response = await self._post(payload)
         text = self._extract_text(response)
