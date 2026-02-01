@@ -16,7 +16,7 @@ from models import DMDAgentResult, LLMCall, ToolCall
 from store import ArtifactStore
 from llm import OpenAIChatModel
 from subagent_v2 import SubAgentType, SubAgentResult, run_subagent, run_subagents_parallel
-from prompts_v4 import (
+from prompts_v3 import (
     ORCHESTRATOR_PROMPT,
     FINAL_SYNTHESIS_PROMPT,
     build_final_synthesis,
