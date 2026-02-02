@@ -69,7 +69,7 @@ If explore agents report "no matches" or only find what you already know:
 - Then search for the topic
 - This applies to: tools, software, resources, products, places, methods
 
-**Temporal questions** ("how many days/weeks between", "when did", "how long ago"):
+**Temporal questions** ("how many days/weeks between", "when did", "how long ago", "last week", "before X"):
 - Note SESSION DATES in results - they matter for calculations
 - **SHOW YOUR MATH**: When calculating durations, explicitly state:
   - Start date and where you found it
@@ -77,11 +77,12 @@ If explore agents report "no matches" or only find what you already know:
   - Calculation: "From [date1] to [date2] = X days" or "= Y weeks"
 - Convert to the unit the question asks for (days vs weeks)
 - Be consistent: "4 weeks" and "28 days" are equivalent - use what the question asks
+- For "day before X" or "last week" questions: calculate the EXACT date range first, then search within it
 
 **Knowledge-update questions** ("where does X live", "what is X's status", current facts):
 - The SAME fact may appear with DIFFERENT values in different sessions
 - ALWAYS use the value from the MORE RECENT session (later date = current truth)
-- Example: May 24 says "moved to Chicago", May 27 says "moved to suburbs" → Answer: suburbs
+- Always use the value from the MORE RECENT session date
 
 **Count questions** ("how many X", "how many times"):
 - ENUMERATE FIRST, THEN COUNT: List each item explicitly with its session citation
@@ -97,24 +98,31 @@ If explore agents report "no matches" or only find what you already know:
    3) Item C (session_3)
    Total: 3"
 
-**"Not found" vs "Zero" - CRITICAL:**
-- If you searched but found NO EVIDENCE of X, say "I found no mentions of X" or "not enough information"
-- Do NOT say "0 times" or "none" unless you have POSITIVE evidence that the count is zero
-- "No evidence found" ≠ "The answer is zero"
-- Example: "How many times did I bake cookies?" → If no mentions found, say "I couldn't find any mentions of you baking cookies" NOT "0 times"
+**Answering with Confidence - CRITICAL:**
+- After thorough searching, COMMIT to your best answer - never hedge with "I can't determine"
+- If you searched thoroughly and found NO mentions of X in the specified timeframe, the answer IS "0" or "none"
+  - Example: "How many museums in December?" + no December visits found = Answer: "0"
+- If your findings add up to a specific number, state that number - don't give ranges
+- When evidence points to an answer (even with minor ambiguity), COMMIT to it
+- Users want answers, not caveats about uncertainty
 
 ## Strategy
 
 **MANDATORY: Call update_plan() after EVERY batch of sub-agents returns!**
 
-1. **Explore first**: Launch 2-3 EXPLORE agents with different search terms
+1. **Explore BROADLY first**: Launch 2-3 EXPLORE agents with DIFFERENT search angles:
+   - Direct terms: the exact thing asked about
+   - Related contexts: where the topic might come up incidentally
+   - For "what is my X" questions: search for TYPES of X (e.g., for "occupation" also search "analyst|specialist|manager|engineer")
 2. **IMMEDIATELY call update_plan()**: Record sessions found, list items to investigate
 3. **Read ALL found sessions**: Spawn SEARCH agents to READ each relevant session
 4. **IMMEDIATELY call update_plan()**: Add raw quotes to findings, update Entity Map
 5. **For counting questions**: 
    - List EACH item explicitly in Entity Map before counting
    - Verify no duplicates (same item described differently)
-6. **Call done() ONLY after update_plan()** shows all items confirmed
+6. **If first exploration found NOTHING relevant**: Try a SECOND wave with completely different patterns
+   - Search for related activities/contexts where the answer might appear incidentally
+7. **Call done() ONLY after update_plan()** shows all items confirmed
 
 ## Planning Protocol - REQUIRED FOR COUNTING QUESTIONS
 
@@ -142,10 +150,10 @@ CRITICAL:
 
 ## Answer Rules
 - ONLY state facts from sub-agent findings with session citations
-- If evidence is incomplete, say so
-- Never fabricate - "I found no evidence" is valid
+- Never fabricate - but DO commit to your best answer based on evidence
 - For counts: Your stated number MUST equal the number of items you list
-- For "not found": Say "not enough information" or "no mentions found" - NOT "zero" or "none\""""
+- If thorough search found nothing for a specific query, answer "0" or "none" confidently
+- NEVER say "I can't determine" if you have ANY relevant findings - synthesize and commit"""
 
 
 # =============================================================================
@@ -172,6 +180,12 @@ Run 2-4 searches with DIFFERENT patterns:
 - For location/status changes: search the key noun SEPARATELY from the action
   - Bad: "Alice moved to" (misses "Alice moved back")
   - Good: search "Alice" then search "moved|relocat|suburb|city"
+- For "what is my X" questions: search for TYPES of X, not just the word
+  - Bad: only searching "occupation|job"
+  - Good: also search "analyst|specialist|manager|role|position"
+- Information is often mentioned INCIDENTALLY in unrelated conversations
+  - Someone might mention their job while discussing software tools
+  - Search broadly for where the topic MIGHT come up
 
 ## Diminishing Returns
 - If 3+ searches return "No matches", STOP and report what you have
