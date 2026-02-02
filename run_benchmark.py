@@ -276,13 +276,19 @@ async def run_single_question(
                 error_str = result.error or answer or "unknown error (0 tokens, possible timeout)"
                 
                 # Determine if this is a transient/retryable error
+                error_lower = error_str.lower()
                 is_transient = (
                     looks_like_timeout or  # 0 tokens = likely timeout
                     not error_str.strip() or  # Empty error = likely timeout
-                    any(x in error_str.lower() for x in [
+                    error_str.strip() == "Error:" or  # Empty error after "Error:" prefix
+                    (answer_is_error and len(error_str) < 20) or  # Short "Error: X" = likely transient
+                    'readtimeout' in error_lower or  # httpx.ReadTimeout (no space)
+                    'llmtimeouterror' in error_lower or  # Our custom timeout error
+                    'llmtransienterror' in error_lower or  # Our custom transient error
+                    any(x in error_lower for x in [
                         '500', '502', '503', '504', 'rate limit', 'timeout', 
                         'connection', 'server error', 'overloaded', 'timed out',
-                        'read timeout', 'connect timeout', 'httpx'
+                        'read timeout', 'connect timeout', 'httpx', 'exhausted'
                     ])
                 )
                 
@@ -305,14 +311,20 @@ async def run_single_question(
             
         except Exception as e:
             error_str = str(e)
+            error_type = type(e).__name__
             
             # Determine if this is a transient/retryable error
+            error_lower = error_str.lower()
+            type_lower = error_type.lower()
             is_transient = (
                 not error_str.strip() or  # Empty error = likely timeout
-                any(x in error_str.lower() for x in [
+                'timeout' in type_lower or  # Any timeout exception type
+                'transient' in type_lower or  # LLMTransientError
+                'readtimeout' in error_lower or  # httpx.ReadTimeout
+                any(x in error_lower for x in [
                     '500', '502', '503', '504', 'rate limit', 'timeout', 
                     'connection', 'server error', 'overloaded', 'timed out',
-                    'read timeout', 'connect timeout', 'httpx'
+                    'read timeout', 'connect timeout', 'httpx', 'exhausted'
                 ])
             )
             

@@ -2,17 +2,32 @@
 Async OpenAI API client for DMD2.
 
 Uses the Responses API with httpx.AsyncClient.
+Includes built-in retry logic for transient errors.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import os
 from typing import Any, Dict, List, Optional
 
 import httpx
 
 from models import LLMToolCall, LLMToolCallResult, LLMUsage
+
+logger = logging.getLogger(__name__)
+
+
+class LLMTimeoutError(Exception):
+    """Raised when LLM call times out."""
+    pass
+
+
+class LLMTransientError(Exception):
+    """Raised for transient/retryable API errors."""
+    pass
 
 
 class OpenAIChatModel:
@@ -49,23 +64,82 @@ class OpenAIChatModel:
         """Close the HTTP client (no-op since we create fresh clients)."""
         pass
     
-    async def _post(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Make a POST request to the Responses API."""
+    async def _post(self, payload: Dict[str, Any], max_retries: int = 3) -> Dict[str, Any]:
+        """
+        Make a POST request to the Responses API with retry logic.
+        
+        Retries on:
+        - Timeouts (ReadTimeout, ConnectTimeout)
+        - 5xx server errors
+        - Rate limits (429)
+        - Connection errors
+        """
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
         url = f"{self.base_url}/responses"
         
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(url, headers=headers, json=payload)
+        last_error: Optional[Exception] = None
+        
+        for attempt in range(max_retries):
             try:
-                resp.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                detail = resp.text.strip()
-                message = f"OpenAI API error {resp.status_code}: {detail}"
-                raise RuntimeError(message) from exc
-            return resp.json()
+                async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    resp = await client.post(url, headers=headers, json=payload)
+                    
+                    # Check for retryable HTTP errors
+                    if resp.status_code == 429:
+                        # Rate limited - wait and retry
+                        wait_time = (attempt + 1) * 5
+                        logger.warning(f"Rate limited (429), retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})")
+                        await asyncio.sleep(wait_time)
+                        continue
+                    
+                    if resp.status_code >= 500:
+                        # Server error - wait and retry
+                        wait_time = (attempt + 1) * 3
+                        logger.warning(f"Server error ({resp.status_code}), retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})")
+                        await asyncio.sleep(wait_time)
+                        continue
+                    
+                    try:
+                        resp.raise_for_status()
+                    except httpx.HTTPStatusError as exc:
+                        detail = resp.text.strip()
+                        message = f"OpenAI API error {resp.status_code}: {detail}"
+                        raise RuntimeError(message) from exc
+                    
+                    return resp.json()
+                    
+            except httpx.ReadTimeout as exc:
+                last_error = exc
+                wait_time = (attempt + 1) * 5
+                logger.warning(f"ReadTimeout after {self.timeout}s, retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})")
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(wait_time)
+                    continue
+                raise LLMTimeoutError(f"ReadTimeout after {self.timeout}s (exhausted {max_retries} retries)") from exc
+                
+            except httpx.ConnectTimeout as exc:
+                last_error = exc
+                wait_time = (attempt + 1) * 3
+                logger.warning(f"ConnectTimeout, retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})")
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(wait_time)
+                    continue
+                raise LLMTimeoutError(f"ConnectTimeout (exhausted {max_retries} retries)") from exc
+                
+            except httpx.ConnectError as exc:
+                last_error = exc
+                wait_time = (attempt + 1) * 3
+                logger.warning(f"ConnectError, retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})")
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(wait_time)
+                    continue
+                raise LLMTransientError(f"ConnectError (exhausted {max_retries} retries): {exc}") from exc
+        
+        # Should not reach here, but handle gracefully
+        raise LLMTransientError(f"Failed after {max_retries} retries: {last_error}")
     
     def _extract_text(self, response: Dict[str, Any]) -> str:
         """Extract text content from response."""

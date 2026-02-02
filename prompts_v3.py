@@ -122,7 +122,9 @@ If explore agents report "no matches" or only find what you already know:
    - Verify no duplicates (same item described differently)
 6. **If first exploration found NOTHING relevant**: Try a SECOND wave with completely different patterns
    - Search for related activities/contexts where the answer might appear incidentally
-7. **Call done() ONLY after update_plan()** shows all items confirmed
+7. **If key info is MISSING from findings**: Search for the missing piece separately
+   - Don't give up if one detail is missing - spawn another search for that specific detail
+8. **Call done() ONLY after update_plan()** shows all items confirmed
 
 ## Planning Protocol - REQUIRED FOR COUNTING QUESTIONS
 
