@@ -122,15 +122,15 @@ You MUST call update_plan() to maintain your working memory:
 
 ```
 ## Items to Find
-- [x] Property 1: Bungalow (session_1) - kitchen needed renovation
-- [x] Property 2: Cedar Creek (session_2) - out of budget
-- [ ] More properties?
+- [x] Item 1 found (session_1)
+- [x] Item 2 found (session_2)
+- [ ] More items?
 
 ## Entity Map (COUNT FROM HERE)
-| # | Property | Details | Session | Status |
-|---|----------|---------|---------|--------|
-| 1 | Bungalow | kitchen issue | sess_1 | confirmed |
-| 2 | Cedar Creek | over budget | sess_2 | confirmed |
+| # | Item | Details | Session | Status |
+|---|------|---------|---------|--------|
+| 1 | First item | details here | sess_1 | confirmed |
+| 2 | Second item | details here | sess_2 | confirmed |
 ```
 
 **Your final count = number of rows in Entity Map**
@@ -301,7 +301,7 @@ def build_final_synthesis(question: str, findings: list) -> str:
                 parts.append(f"  - {item.get('item', '?')} (session: {item.get('source', '?')})")
                 if item.get('quote'):
                     # Longer quotes for cross-referencing
-                    parts.append(f"    Raw Quote: \"{item['quote'][:400]}\"")
+                    parts.append(f"    Raw Quote: \"{item['quote'][:800]}\"")
     
     if not findings:
         parts.append("\nNo findings available.")
@@ -344,7 +344,7 @@ def format_subagent_result(result: dict) -> str:
                 lines.append(f"    Session: {source}")
                 if quote:
                     # Longer quotes so orchestrator can cross-reference across sessions
-                    lines.append(f"    Raw Quote: \"{quote[:400]}...\"" if len(quote) > 400 else f"    Raw Quote: \"{quote}\"")
+                    lines.append(f"    Raw Quote: \"{quote[:800]}...\"" if len(quote) > 800 else f"    Raw Quote: \"{quote}\"")
             
             if len(findings) > 10:
                 lines.append(f"  ... and {len(findings) - 10} more")
