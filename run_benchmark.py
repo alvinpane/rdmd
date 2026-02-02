@@ -371,6 +371,7 @@ async def run_benchmark(
     num_questions: int,
     run_id: str,
     logger: logging.Logger,
+    question_indices: list = None,
 ):
     """Run the full benchmark."""
     from llm import OpenAIChatModel
@@ -379,14 +380,19 @@ async def run_benchmark(
     logger.info(f"DMD2 BENCHMARK RUN: {run_id}")
     logger.info("="*60)
     logger.info(f"Dataset: {dataset_path}")
-    logger.info(f"Questions: {num_questions}")
-    logger.info("")
     
     # Load dataset
     with open(dataset_path) as f:
-        questions = json.load(f)
+        all_questions = json.load(f)
     
-    questions = questions[:num_questions]
+    # Select questions by indices or limit
+    if question_indices:
+        questions = [(idx, all_questions[idx]) for idx in question_indices if idx < len(all_questions)]
+        logger.info(f"Running {len(questions)} specific questions: {question_indices[:10]}{'...' if len(question_indices) > 10 else ''}")
+    else:
+        questions = [(idx, q) for idx, q in enumerate(all_questions[:num_questions])]
+        logger.info(f"Running first {num_questions} questions")
+    logger.info("")
     logger.info(f"Loaded {len(questions)} questions")
     
     # Initialize LLMs
@@ -397,7 +403,7 @@ async def run_benchmark(
     results = []
     passed_count = 0
     
-    for idx, q in enumerate(questions):
+    for i, (idx, q) in enumerate(questions):
         result = await run_single_question(
             idx=idx,
             question=q,
@@ -410,10 +416,8 @@ async def run_benchmark(
         
         if result["passed"]:
             passed_count += 1
-            # Clean up traces for passing questions to save space
-            trace_dir = f"data/benchmark_traces/{run_id}/q{idx}"
-            if os.path.exists(trace_dir):
-                shutil.rmtree(trace_dir, ignore_errors=True)
+            # NOTE: Preserving ALL traces for reproducibility and validation
+            # (Previously deleted passing traces to save space)
         
         # Always clean up stores after each question to save disk space
         store_dir = f"data/benchmark_stores/{run_id}/q{idx}"
@@ -421,8 +425,8 @@ async def run_benchmark(
             shutil.rmtree(store_dir, ignore_errors=True)
         
         # Progress update every 5 questions
-        if (idx + 1) % 5 == 0:
-            logger.info(f"\n>>> PROGRESS: {idx + 1}/{len(questions)} complete, {passed_count}/{idx + 1} passed ({100*passed_count/(idx+1):.1f}%)\n")
+        if (i + 1) % 5 == 0:
+            logger.info(f"\n>>> PROGRESS: {i + 1}/{len(questions)} complete, {passed_count}/{i + 1} passed ({100*passed_count/(i+1):.1f}%)\n")
     
     # Final summary
     logger.info("")
@@ -504,7 +508,13 @@ def main():
     parser = argparse.ArgumentParser(description="Run DMD2 benchmark")
     parser.add_argument("--questions", "-n", type=int, default=50, help="Number of questions to run")
     parser.add_argument("--dataset", "-d", type=str, default="data/longmemeval_50.json", help="Path to dataset")
+    parser.add_argument("--indices", "-i", type=str, default=None, help="Comma-separated question indices to run (e.g., '72,77,79')")
     args = parser.parse_args()
+    
+    # Parse indices if provided
+    question_indices = None
+    if args.indices:
+        question_indices = [int(i.strip()) for i in args.indices.split(",")]
     
     # Generate run ID
     run_id = f"bench_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
@@ -519,6 +529,7 @@ def main():
             num_questions=args.questions,
             run_id=run_id,
             logger=logger,
+            question_indices=question_indices,
         ))
         sys.exit(0 if passed > total * 0.5 else 1)
     except KeyboardInterrupt:
