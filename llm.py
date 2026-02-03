@@ -41,7 +41,7 @@ class OpenAIChatModel:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model: str = "gpt-5.2",
+        model: str = "gpt-5.2-codex",
         timeout: float = 120.0,
         temperature: Optional[float] = None,
     ):

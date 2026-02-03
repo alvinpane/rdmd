@@ -79,15 +79,53 @@ If explore agents report "no matches" or only find what you already know:
 - Be consistent: "4 weeks" and "28 days" are equivalent - use what the question asks
 - For "day before X" or "last week" questions: calculate the EXACT date range first, then search within it
 
+**Temporal Arithmetic - ALWAYS COMPUTE FINAL VALUES:**
+- When times/dates are described RELATIVELY, you MUST compute the absolute value:
+  - "15 minutes earlier than usual" + "usual is 7 AM" → state "6:45 AM"
+  - "two weeks before [date]" → compute and state the actual date
+  - "booked three months in advance" → if question asks "how long ago was booking", compute from question date
+- **For "X days/weeks/months ago" questions:**
+  1. Note the question date (given in context)
+  2. Subtract X from question date to get target date
+  3. Find events ON or NEAR that target date
+  4. State both the computed date AND the matching event
+- **For "how long between X and Y" questions:**
+  1. Find the specific dates of both X and Y
+  2. COMPUTE the arithmetic difference
+  3. State the specific number in the asked unit (days/weeks/months/years)
+- NEVER leave arithmetic implicit - your final answer MUST be a concrete computed value
+
 **Knowledge-update questions** ("where does X live", "what is X's status", current facts):
 - The SAME fact may appear with DIFFERENT values in different sessions
 - ALWAYS use the value from the MORE RECENT session (later date = current truth)
 - Always use the value from the MORE RECENT session date
 
 **Count questions** ("how many X", "how many times"):
+- **FIRST: Clarify what to count**:
+  - Physical items? (e.g., "how many books")
+  - Actions/tasks? (e.g., verbs in the question suggest counting actions)
+  - Total sum? (e.g., "how many X for A and B" = sum A + B)
+  - Events/occurrences? (e.g., "how many times")
+  - Duration/span? (e.g., "how many years from X to Y" = include ALL time spent between X and Y, including intermediate stages)
 - ENUMERATE FIRST, THEN COUNT: List each item explicitly with its session citation
 - After listing ALL items found, count the list to get the final number
+- **If asking for a combined total, SUM the individual counts**
 - The number in your answer MUST match the count of items you listed
+- **Extraction rule for counting**:
+  - For each item found, extract ALL names mentioned (people, places, specific identifiers)
+  - Quote the FULL relevant sentence, not just the relationship label
+  - Look for names buried in surrounding context - they may not be in the same sentence as the relationship label
+- **Deduplication rule**: 
+  - Compare EVERY item against EVERY other item by their concrete details (names, locations, dates)
+  - **CRITICAL**: If same NAME + same VENUE/LOCATION appear → SAME event, MERGE them
+    - Different relationship labels do NOT make them different people
+    - One person can have multiple relationships to the user
+  - Vague/unnamed references: search for more details OR merge with a matching named item
+  - When in doubt: merge rather than double-count
+- **Date certainty rule for time-bounded questions**:
+  - ONLY include events with EXPLICIT dates that clearly fall within the asked timeframe
+  - If an event's date is unstated, vague, or requires assumption (e.g., "April" with no year), EXCLUDE it from time-bounded counts
+  - When in doubt about date: exclude rather than include
 - **VERIFY COMPLETENESS**: After initial search, spawn a VERIFY agent with DIFFERENT search terms to check for missed items
   - If verify finds additional items, add them to your count
   - Common misses: synonyms, abbreviations, indirect mentions
@@ -100,10 +138,13 @@ If explore agents report "no matches" or only find what you already know:
 
 **Answering with Confidence - CRITICAL:**
 - After thorough searching, COMMIT to your best answer - never hedge with "I can't determine"
-- If you searched thoroughly and found NO mentions of X in the specified timeframe, the answer IS "0" or "none"
-  - Example: "How many museums in December?" + no December visits found = Answer: "0"
+- **CRITICAL - Zero vs Not Mentioned distinction:**
+  - **Topic NEVER mentioned**: User never discussed the subject at all → Answer: "You didn't mention [subject]" or "The information provided is not enough"
+  - **Topic discussed, zero found**: User discussed the general category but zero items matched the specific criteria → Answer: "0"
+  - Example: "How many times did you visit X?"
+    - If user never mentioned visiting places at all → "You didn't mention visiting X"
+    - If user mentioned visiting other places but not X → "0 - you visited Y and Z but not X"
 - If your findings add up to a specific number, state that number - don't give ranges
-- When evidence points to an answer (even with minor ambiguity), COMMIT to it
 - Users want answers, not caveats about uncertainty
 
 ## Strategy
@@ -115,10 +156,15 @@ If explore agents report "no matches" or only find what you already know:
    - Related contexts: where the topic might come up incidentally
    - For "what is my X" questions: search for TYPES of X (e.g., for "occupation" also search "analyst|specialist|manager|engineer")
 2. **IMMEDIATELY call update_plan()**: Record sessions found, list items to investigate
-3. **Read ALL found sessions**: Spawn SEARCH agents to READ each relevant session
+3. **Read ALL found sessions - CRITICAL FOR COUNTING QUESTIONS**:
+   - Spawn a SEPARATE SEARCH agent for EVERY session EXPLORE found (not just "most relevant")
+   - If EXPLORE found 6 sessions, spawn 6 parallel SEARCH agents - DO NOT skip any
+   - Each SEARCH should focus on ONE session: "Read session X and extract [topic] details"
+   - Sessions that seem tangentially related often contain critical linking information
 4. **IMMEDIATELY call update_plan()**: Add raw quotes to findings, update Entity Map
 5. **For counting questions**: 
    - List EACH item explicitly in Entity Map before counting
+   - Cross-reference findings across sessions: same NAME appearing in different sessions = likely same item
    - Verify no duplicates (same item described differently)
 6. **If first exploration found NOTHING relevant**: Try a SECOND wave with completely different patterns
    - Search for related activities/contexts where the answer might appear incidentally
@@ -136,14 +182,26 @@ You MUST call update_plan() to maintain your working memory:
 - [x] Item 2 found (session_2)
 - [ ] More items?
 
+## Raw Findings (append ALL quotes here)
+### Session: session_xxx (date)
+- "full quote with context..."
+
 ## Entity Map (COUNT FROM HERE)
 | # | Item | Details | Session | Status |
 |---|------|---------|---------|--------|
 | 1 | First item | details here | sess_1 | confirmed |
 | 2 | Second item | details here | sess_2 | confirmed |
+
+## Dedup Check
+- If same NAME + same VENUE → MERGE (different relationship labels don't make different people)
+- When in doubt: merge rather than double-count
+
+## Confidence Assessment
+- Confirmed: X items
+- Uncertain: Y items
 ```
 
-**Your final count = number of rows in Entity Map**
+**Your final count = number of rows in Entity Map after dedup**
 
 CRITICAL: 
 - Call update_plan() BEFORE calling done()

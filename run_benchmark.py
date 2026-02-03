@@ -204,6 +204,7 @@ async def run_single_question(
     judge_llm,
     run_id: str,
     logger: logging.Logger,
+    subagent_llm=None,
 ) -> dict:
     """Run a single question and return results."""
     from store import ArtifactStore
@@ -256,6 +257,7 @@ async def run_single_question(
                 enable_tracing=True,
                 trace_output_dir=f"data/benchmark_traces/{run_id}/q{idx}",
                 question_date=q_date,
+                subagent_llm=subagent_llm,
             )
             
             # Extract values from result
@@ -411,6 +413,12 @@ async def run_benchmark(
     llm = OpenAIChatModel()
     judge_llm = OpenAIChatModel(model="gpt-4.1")
     
+    # Optional separate model for sub-agents (env var DMD_SUBAGENT_MODEL)
+    subagent_model = os.getenv("DMD_SUBAGENT_MODEL")
+    subagent_llm = OpenAIChatModel(model=subagent_model) if subagent_model else None
+    if subagent_llm:
+        logger.info(f"Using separate sub-agent model: {subagent_model}")
+    
     # Run questions
     results = []
     passed_count = 0
@@ -423,6 +431,7 @@ async def run_benchmark(
             judge_llm=judge_llm,
             run_id=run_id,
             logger=logger,
+            subagent_llm=subagent_llm,
         )
         results.append(result)
         

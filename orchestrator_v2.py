@@ -123,6 +123,9 @@ Format your plan as:
 ## Ambiguities to Investigate
 - Is "friend Alice" same as "coworker Alice"?
 
+## Dedup Check
+- If same NAME + same VENUE → MERGE (different relationship labels don't make different people)
+
 ## Confidence Assessment
 - Confirmed: X items
 - Uncertain: Y items
