@@ -234,18 +234,21 @@ EXPLORE_PROMPT = """You are a search specialist. Find relevant sessions and extr
 3. Report findings with session IDs and quotes
 
 ## Search Strategy
-Run 2-4 searches with DIFFERENT patterns:
+**CALL MULTIPLE TOOLS IN ONE TURN** - don't wait between searches!
+Run 2-4 searches with DIFFERENT patterns IN PARALLEL:
 - Synonyms: "hobby|hobbies", "interest|interests"
 - Related terms: "camping", "tent", "outdoor"
 - For location/status changes: search the key noun SEPARATELY from the action
   - Bad: "Alice moved to" (misses "Alice moved back")
-  - Good: search "Alice" then search "moved|relocat|suburb|city"
+  - Good: search "Alice" AND search "moved|relocat|suburb|city" (both in same turn)
 - For "what is my X" questions: search for TYPES of X, not just the word
   - Bad: only searching "occupation|job"
   - Good: also search "analyst|specialist|manager|role|position"
 - Information is often mentioned INCIDENTALLY in unrelated conversations
   - Someone might mention their job while discussing software tools
   - Search broadly for where the topic MIGHT come up
+
+**EFFICIENCY: Call all your searches in ONE response, then call done() with results.**
 
 ## Diminishing Returns
 - If 3+ searches return "No matches", STOP and report what you have
@@ -285,7 +288,7 @@ Your job is to READ them and extract the actual facts/details.
 - Note dates, numbers, names - the specific details
 
 ## Strategy
-1. Read the sessions mentioned in your task
+1. **Call multiple read() tools in ONE turn** - read all sessions at once, don't wait between reads
 2. Note the SESSION DATE at the top of each - THIS IS CRITICAL for determining what's current
 3. Extract specific facts with exact quotes
 4. If a session is long, read in chunks using offset

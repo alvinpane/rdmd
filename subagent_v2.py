@@ -181,7 +181,7 @@ async def run_subagent(
                     findings_count=len(findings),
                     sessions_touched=list(set(sessions_touched)),
                 )
-            
+
             return SubAgentResult(
                 agent_type=agent_type,
                 summary=summary,
@@ -213,35 +213,42 @@ async def run_subagent(
             ],
         })
         
-        for tc in result.tool_calls:
-            if tc.name == "done":
-                continue
+        # Execute tools IN PARALLEL for speed
+        non_done_calls = [tc for tc in result.tool_calls if tc.name != "done"]
+        
+        if non_done_calls:
+            # Start traces
+            tool_traces = {}
+            for tc in non_done_calls:
+                if tracer and subagent_trace:
+                    tool_traces[tc.id] = tracer.tool_start(subagent_trace, tc.name, tc.arguments)
             
-            # Trace tool start
-            tool_trace = None
-            if tracer and subagent_trace:
-                tool_trace = tracer.tool_start(subagent_trace, tc.name, tc.arguments)
+            # Execute all tools in parallel
+            async def exec_tool(tc):
+                return tc, await executor.execute(tc.name, tc.arguments)
             
-            tool_result = await executor.execute(tc.name, tc.arguments)
+            results_list = await asyncio.gather(*[exec_tool(tc) for tc in non_done_calls])
             
-            # Trace tool end
-            if tracer and tool_trace:
-                preview = tool_result.output[:200] if tool_result.output else ""
-                tracer.tool_end(tool_trace, result_preview=preview, metadata=tool_result.metadata)
-            
-            # Track sessions from search/read results
-            if tc.name in ("search", "read", "find"):
-                meta = tool_result.metadata
-                if "sessions" in meta and isinstance(meta["sessions"], list):
-                    sessions_touched.extend(meta["sessions"])
-                if tc.name == "read" and tc.arguments.get("session_id"):
-                    sessions_touched.append(tc.arguments["session_id"])
-            
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": tool_result.output,
-            })
+            # Process results
+            for tc, tool_result in results_list:
+                # End trace
+                if tracer and tc.id in tool_traces:
+                    preview = tool_result.output[:200] if tool_result.output else ""
+                    tracer.tool_end(tool_traces[tc.id], result_preview=preview, metadata=tool_result.metadata)
+                
+                # Track sessions from search/read results
+                if tc.name in ("search", "read", "find"):
+                    meta = tool_result.metadata
+                    if "sessions" in meta and isinstance(meta["sessions"], list):
+                        sessions_touched.extend(meta["sessions"])
+                    if tc.name == "read" and tc.arguments.get("session_id"):
+                        sessions_touched.append(tc.arguments["session_id"])
+                
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": tool_result.output,
+                })
     
     # Max iterations - create findings from sessions touched
     logger.warning(f"[{agent_id}] max iterations reached")

@@ -197,6 +197,7 @@ async def run_orchestrator(
     trace_output_dir: Optional[str] = None,
     question_date: Optional[str] = None,
     subagent_llm: Optional[OpenAIChatModel] = None,
+    event_callback: Optional[Any] = None,
 ) -> DMDAgentResult:
     """
     Run the orchestrator agent.
@@ -206,9 +207,21 @@ async def run_orchestrator(
         trace_output_dir: Directory to save trace files (default: data/traces)
         question_date: Optional date when the question was asked (for temporal reasoning)
         subagent_llm: Optional separate LLM for sub-agents (cheaper/faster model)
+        event_callback: Optional async callback for real-time events: async def cb(event_type, data)
     """
     # Use main LLM for sub-agents if not specified
     subagent_llm = subagent_llm or llm
+    
+    # Helper to emit events (fire-and-forget, non-blocking)
+    def emit(event_type: str, **data):
+        if event_callback:
+            asyncio.create_task(_safe_emit(event_callback, event_type, data))
+    
+    async def _safe_emit(cb, event_type, data):
+        try:
+            await cb(event_type, data)
+        except:
+            pass
     
     agent_id = f"orch-{int(time.time() * 1000) % 100000}"
     start_time = time.time()
@@ -221,6 +234,7 @@ async def run_orchestrator(
         tracer.orchestrator_start()
     
     logger.info(f"[{agent_id}] Starting: {query[:50]}...")
+    emit("orch_start", agent_id=agent_id, query=query[:100])
     
     # Initialize plan file
     plan_dir = trace_output_dir or "data/traces"
@@ -255,6 +269,8 @@ async def run_orchestrator(
         
         if tracer:
             tracer.orchestrator_iteration(iteration + 1)
+        
+        emit("orch_iteration", iteration=iteration + 1, max_iterations=max_iterations)
         
         # Force synthesis on last iteration
         if is_last and subagent_results:
@@ -392,6 +408,7 @@ async def run_orchestrator(
                 plan_content = pc.arguments.get("plan", "")
                 _write_plan(plan_path, plan_content)
                 logger.info(f"[{agent_id}] Plan updated")
+                emit("plan_update", plan=plan_content)
         
         # Handle unknown tools
         if other_calls and not task_calls:
@@ -509,6 +526,8 @@ async def run_orchestrator(
         
         # Run sub-agents
         logger.info(f"[{agent_id}] Spawning {len(subagent_tasks)} sub-agents")
+        emit("subagent_spawn", count=len(subagent_tasks), 
+                   tasks=[{"type": t["agent_type"].value, "prompt": t["prompt"][:80]} for t in subagent_tasks])
         
         subagent_start = time.time()
         results = await run_subagents_parallel(
@@ -524,6 +543,9 @@ async def run_orchestrator(
         subagent_duration = int((time.time() - subagent_start) * 1000)
         
         total_subagents += len(results)
+        
+        emit("subagent_complete", count=len(results), duration_ms=subagent_duration,
+                   findings=[{"summary": r.summary[:100], "sessions": r.sessions, "count": len(r.findings)} for r in results])
         
         # Process results
         for task, sub_result in zip(subagent_tasks, results):

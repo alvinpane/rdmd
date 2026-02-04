@@ -31,3 +31,7 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+# Pre-ingested session stores (regenerate with setup_demo.py)
+demo/demo_data/q*_store/
+demo/traces/
+
