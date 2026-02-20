@@ -527,7 +527,7 @@ async def run_orchestrator(
         # Run sub-agents
         logger.info(f"[{agent_id}] Spawning {len(subagent_tasks)} sub-agents")
         emit("subagent_spawn", count=len(subagent_tasks), 
-                   tasks=[{"type": t["agent_type"].value, "prompt": t["prompt"][:80]} for t in subagent_tasks])
+                   tasks=[{"type": t["agent_type"].value, "prompt": t["prompt"]} for t in subagent_tasks])
         
         subagent_start = time.time()
         results = await run_subagents_parallel(
@@ -539,13 +539,14 @@ async def run_orchestrator(
             llm=subagent_llm,  # Use separate model for sub-agents
             max_iterations=subagent_iterations,
             tracer=tracer,
+            event_callback=event_callback,
         )
         subagent_duration = int((time.time() - subagent_start) * 1000)
         
         total_subagents += len(results)
         
         emit("subagent_complete", count=len(results), duration_ms=subagent_duration,
-                   findings=[{"summary": r.summary[:100], "sessions": r.sessions, "count": len(r.findings)} for r in results])
+                   findings=[{"summary": r.summary, "sessions": r.sessions, "count": len(r.findings)} for r in results])
         
         # Process results
         for task, sub_result in zip(subagent_tasks, results):

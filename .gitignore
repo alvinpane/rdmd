@@ -2,7 +2,7 @@
 .env
 .env.*
 
-# Data directories (large benchmark data, traces, results)
+# Data directories (large benchmark data, sessions, traces, results)
 data/
 data_*/
 
@@ -16,6 +16,7 @@ __pycache__/
 .eggs/
 dist/
 build/
+.venv/
 
 # Testing
 .pytest_cache/
@@ -31,6 +32,10 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+
+# Benchmark outputs (large, regenerable)
+benchmark_*/
+
 # Pre-ingested session stores (regenerate with setup_demo.py)
 demo/demo_data/q*_store/
 demo/traces/

@@ -36,7 +36,7 @@ http://localhost:8000
 ## Presentation Flow
 
 1. **Logo** - OutRival branding
-2. **Stats** - 96.4% LongMemEval-S, 84.0% LongMemEval-M
+2. **Stats** - 96.4% LongMemEval-S, 85.0% LongMemEval-M
 3. **LongMemEval** - Benchmark explanation (500 sessions, 1.5M tokens ≈ 50 years of texts)
 4. **DMD2** - How it works (agentic loop, no indexing)
 5. **Question Selection** - Pick a demo question

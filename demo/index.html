@@ -301,47 +301,92 @@
     <!-- Slide 2: Punchline -->
     <div id="s2" class="slide" onclick="next()">
         <div class="hero">
-            <h1><span>State of the Art</span><span>Agent Memory</span></h1>
+            <h1><span>State of the Art</span><span>Memory</span></h1>
             <div class="stats">
                 <div class="stat">
                     <div class="stat-value">96.4%</div>
                     <div class="stat-label">LongMemEval-S</div>
                 </div>
                 <div class="stat">
-                    <div class="stat-value">84.0%</div>
+                    <div class="stat-value">85.5%</div>
                     <div class="stat-label">LongMemEval-M</div>
                 </div>
             </div>
         </div>
     </div>
     
-    <!-- Slide 3: Benchmark -->
+    <!-- Slide 3: Benchmark Table -->
     <div id="s3" class="slide" onclick="next()">
-        <div class="overview">
-            <h2>LongMemEval</h2>
-            <ul>
-                <li>Industry benchmark for agent memory</li>
-                <li>Memory retrieval across hundreds of conversations</li>
-                <li>Real questions humans would ask their assistant</li>
-            </ul>
-            <div style="margin-top: 40px; display: flex; gap: 60px;">
-                <div style="text-align: center;">
-                    <div style="font-size: 28px; font-weight: 600;">Small</div>
-                    <div style="font-size: 14px; color: var(--text-secondary); margin-top: 8px;">115K tokens · 50 sessions</div>
-                </div>
-                <div style="text-align: center;">
-                    <div style="font-size: 28px; font-weight: 600;">Medium</div>
-                    <div style="font-size: 14px; color: var(--text-secondary); margin-top: 8px;">1.5M tokens · 500 sessions</div>
-                    <div style="font-size: 12px; color: var(--text-tertiary); margin-top: 4px;">≈ 50 years of text messages</div>
-                </div>
-            </div>
+        <div style="cursor: pointer; padding: 40px; max-width: 820px; width: 100%;">
+            <h2 style="font-size: 24px; font-weight: 600; margin-bottom: 32px; letter-spacing: -0.01em;">LongMemEval Accuracy (State of the Art)</h2>
+            <table style="width: 100%; border-collapse: collapse; font-size: 15px;">
+                <thead>
+                    <tr style="border-bottom: 1px solid var(--border-light);">
+                        <th style="text-align: left; padding: 12px 16px; font-weight: 600; color: var(--text-secondary);">System</th>
+                        <th style="text-align: left; padding: 12px 16px; font-weight: 600; color: var(--text-secondary);">Architecture</th>
+                        <th style="text-align: center; padding: 12px 16px; font-weight: 600; color: var(--text-secondary);">S Accuracy</th>
+                        <th style="text-align: center; padding: 12px 16px; font-weight: 600; color: var(--text-secondary);">M Accuracy</th>
+                    </tr>
+                </thead>
+                <tbody style="color: var(--text-secondary);">
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 10px 16px;">Naive RAG</td>
+                        <td style="padding: 10px 16px;">Vector retrieval</td>
+                        <td style="padding: 10px 16px; text-align: center;">52.0%</td>
+                        <td style="padding: 10px 16px; text-align: center;">-</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 10px 16px;">Full-context GPT-4o</td>
+                        <td style="padding: 10px 16px;">Brute force</td>
+                        <td style="padding: 10px 16px; text-align: center;">60.2%</td>
+                        <td style="padding: 10px 16px; text-align: center;">-</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 10px 16px;">Zep</td>
+                        <td style="padding: 10px 16px;">Temporal knowledge graphs</td>
+                        <td style="padding: 10px 16px; text-align: center;">71.2%</td>
+                        <td style="padding: 10px 16px; text-align: center;">-</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 10px 16px;">LongMemEval optimized RAG</td>
+                        <td style="padding: 10px 16px;">Enhanced retrieval</td>
+                        <td style="padding: 10px 16px; text-align: center;">72.0%</td>
+                        <td style="padding: 10px 16px; text-align: center;">-</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 10px 16px;">Supermemory + GPT-5</td>
+                        <td style="padding: 10px 16px;">Structured memory engine</td>
+                        <td style="padding: 10px 16px; text-align: center;">84.6%</td>
+                        <td style="padding: 10px 16px; text-align: center;">-</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 10px 16px;">Emergence</td>
+                        <td style="padding: 10px 16px;">Enhanced RAG</td>
+                        <td style="padding: 10px 16px; text-align: center;">86.0%</td>
+                        <td style="padding: 10px 16px; text-align: center;">-</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 10px 16px;">Hindsight + Gemini 3 Pro</td>
+                        <td style="padding: 10px 16px;">Four-network + TEMPR + CARA</td>
+                        <td style="padding: 10px 16px; text-align: center;">91.4%</td>
+                        <td style="padding: 10px 16px; text-align: center;">-</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid var(--border);">
+                        <td style="padding: 10px 16px; font-weight: 600; color: var(--text);">DMD (ours)</td>
+                        <td style="padding: 10px 16px; font-weight: 600; color: var(--text);">Simple agentic loop</td>
+                        <td style="padding: 10px 16px; text-align: center; font-weight: 600; color: var(--text);">96.4%</td>
+                        <td style="padding: 10px 16px; text-align: center; font-weight: 600; color: var(--text);">85.5%</td>
+                    </tr>
+                </tbody>
+            </table>
+            <p style="font-size: 13px; color: var(--text-tertiary); margin-top: 20px; font-style: italic;">There is limited published work on LongMemEval_M; DMD's result is, to our knowledge, the first reported at this scale.</p>
         </div>
     </div>
     
     <!-- Slide 4: Overview -->
     <div id="s4" class="slide">
         <div class="overview" onclick="next()">
-            <h2>DMD2</h2>
+            <h2>DMD</h2>
             <ul>
                 <li>Simple agentic loop</li>
                 <li>No indexing required</li>
@@ -474,8 +519,23 @@
             }
             
             if (m.type === 'subagent_spawn') {
-                addActivity('◐', `${m.count} agent${m.count > 1 ? 's' : ''} deployed`, m.tasks.map(t => t.prompt.substring(0, 50)).join(', '));
+                addActivity('◐', `${m.count} agent${m.count > 1 ? 's' : ''} deployed`, m.tasks.map(t => t.prompt).join('<br><br>'));
                 document.getElementById('status').innerHTML = '<span class="spinner"></span>Searching';
+            }
+            
+            if (m.type === 'subagent_search') {
+                // Sub-agent searched for a pattern
+                addActivity('◐', `search("${m.pattern}")`, `${m.matches} matches`);
+            }
+            
+            if (m.type === 'subagent_read') {
+                // Sub-agent reading a session
+                addActivity('◐', `read(${m.session_id})`, 'reading session');
+            }
+            
+            if (m.type === 'subagent_find') {
+                // Sub-agent finding sessions
+                addActivity('◐', `find("${m.pattern}")`, `${m.found} sessions`);
             }
             
             if (m.type === 'subagent_complete') {

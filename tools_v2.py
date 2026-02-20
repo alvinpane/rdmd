@@ -11,11 +11,16 @@ Mirrors OpenCode's tool patterns:
 from __future__ import annotations
 
 import json
+import logging
 import re
+import asyncio
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from store import ArtifactStore
+
+logger = logging.getLogger(__name__)
 
 
 # =============================================================================
@@ -32,11 +37,13 @@ Similar to grep/ripgrep - fast regex search across all session content.
 - Groups results by session
 - Case-insensitive by default
 - Use .* for wildcards, | for OR patterns
+- Use after/before to limit search to a date range (session dates from metadata)
 
 Examples:
 - search("camping") - find mentions of camping
 - search("model.*(kit|build)") - find model kit or model build
-- search("\\d+ days") - find phrases with numbers and days""",
+- search("\\d+ days") - find phrases with numbers and days
+- search("moved", after="2024/05/01", before="2024/05/31") - search only May 2024 sessions""",
     "parameters": {
         "type": "object",
         "properties": {
@@ -45,8 +52,51 @@ Examples:
                 "description": "Regex pattern to search for",
             },
             "limit": {
-                "type": "integer", 
+                "type": "integer",
                 "description": "Max matches to return (default: 100)",
+            },
+            "after": {
+                "type": "string",
+                "description": "Only search sessions on or after this date (e.g. '2024/05/01')",
+            },
+            "before": {
+                "type": "string",
+                "description": "Only search sessions on or before this date (e.g. '2024/05/31')",
+            },
+        },
+        "required": ["pattern"],
+    },
+}
+
+TOOL_SEARCH_RG = {
+    "type": "function",
+    "name": "search_rg",
+    "description": """Fast search across all sessions using ripgrep (rg) on JSONL files.
+
+Uses native ripgrep for speed, then maps file paths back to session IDs.
+Notes:
+- Searches raw JSONL lines; patterns that rely on "role: " formatting may miss.
+- Returns matches grouped by session, with line numbers and context.
+- Use after/before to limit search to a date range.
+""",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "pattern": {
+                "type": "string",
+                "description": "Regex pattern to search for",
+            },
+            "limit": {
+                "type": "integer",
+                "description": "Max matches to return (default: 100)",
+            },
+            "after": {
+                "type": "string",
+                "description": "Only search sessions on or after this date (e.g. '2024/05/01')",
+            },
+            "before": {
+                "type": "string",
+                "description": "Only search sessions on or before this date (e.g. '2024/05/31')",
             },
         },
         "required": ["pattern"],
@@ -164,6 +214,15 @@ Include:
                         "item": {"type": "string", "description": "What was found (be specific - include values, names, etc.)"},
                         "source": {"type": "string", "description": "Session ID where this was found"},
                         "quote": {"type": "string", "description": "Exact quote from the session"},
+                        "lines": {
+                            "type": "array",
+                            "items": {"type": "integer"},
+                            "description": "Line numbers where this was found (from search results)",
+                        },
+                        "why": {
+                            "type": "string",
+                            "description": "Brief rationale: which constraints this finding matches",
+                        },
                     },
                     "required": ["item", "source"],
                 },
@@ -204,6 +263,15 @@ class ToolExecutor:
             return await self._search(
                 args.get("pattern", ""),
                 args.get("limit", 100),
+                after=args.get("after"),
+                before=args.get("before"),
+            )
+        elif tool_name == "search_rg":
+            return await self._search_rg(
+                args.get("pattern", ""),
+                args.get("limit", 100),
+                after=args.get("after"),
+                before=args.get("before"),
             )
         elif tool_name == "read":
             return await self._read(
@@ -217,7 +285,7 @@ class ToolExecutor:
                 args.get("limit", 50),
             )
         elif tool_name == "list":
-            return await self._list(args.get("limit", 200))
+            return await self._list(args.get("limit", 600))  # Bumped for LongMemEval_M (500 sessions)
         else:
             return ToolResult(
                 output=f"Unknown tool: {tool_name}",
@@ -231,7 +299,14 @@ class ToolExecutor:
             self._session_cache[session_id] = lines
         return self._session_cache[session_id]
     
-    async def _search(self, pattern: str, limit: int) -> ToolResult:
+    async def _search(self, pattern: str, limit: int, after: str = None, before: str = None) -> ToolResult:
+        """Search across all sessions - prefer ripgrep backend."""
+        result = await self._search_rg(pattern, limit, after=after, before=before)
+        if result.metadata.get("backend") == "python_fallback":
+            return result
+        return result
+
+    async def _search_python(self, pattern: str, limit: int, after: str = None, before: str = None) -> ToolResult:
         """Search across all sessions - like grep, with dates."""
         try:
             regex = re.compile(pattern, re.IGNORECASE)
@@ -240,12 +315,29 @@ class ToolExecutor:
                 output=f"Invalid regex pattern: {e}",
                 metadata={"error": True},
             )
-        
+
         sessions = await self.store.list_sessions_async()
         matches = []
         sessions_with_matches = {}  # session_id -> date
-        
+        # Pre-fetch dates for filtering if date range specified
+        _date_cache: Dict[str, str] = {}
+
         for session_id in sessions:
+            # Date-range filtering: skip sessions outside the requested range
+            # Dates may have time suffixes like "2023/05/20 (Sat) 03:38", so use
+            # startswith for boundary inclusion.
+            if after or before:
+                if session_id not in _date_cache:
+                    meta = await self.store.get_session_metadata_async(session_id)
+                    _date_cache[session_id] = meta.get("date", "")
+                session_date = _date_cache[session_id]
+                if not session_date:
+                    continue  # Skip sessions with no date when filtering by date
+                if after and not session_date.startswith(after) and session_date < after:
+                    continue
+                if before and not session_date.startswith(before) and session_date > before:
+                    continue
+
             lines = await self._get_session_lines(session_id)
             
             for idx, line in enumerate(lines, start=1):
@@ -319,12 +411,196 @@ class ToolExecutor:
             output_lines.append("")
             output_lines.append("(Results truncated. Try a more specific pattern.)")
         
+        # Build lines_by_session so downstream can use targeted reads
+        lines_by_session: Dict[str, List[int]] = {}
+        for m in matches:
+            lines_by_session.setdefault(m["session_id"], []).append(m["line"])
+        
         return ToolResult(
             output="\n".join(output_lines),
             metadata={
                 "matches": len(matches),
                 "sessions": list(sessions_with_matches.keys()),
                 "truncated": truncated,
+                "backend": "python",
+                "lines_by_session": lines_by_session,
+            },
+            title=pattern,
+        )
+
+    async def _search_rg(self, pattern: str, limit: int, after: str = None, before: str = None) -> ToolResult:
+        """Fast search using ripgrep over JSONL session files."""
+        if not pattern:
+            return ToolResult(
+                output="Pattern is required",
+                metadata={"error": True},
+            )
+
+        try:
+            regex = re.compile(pattern, re.IGNORECASE)
+        except re.error as e:
+            return ToolResult(
+                output=f"Invalid regex pattern: {e}",
+                metadata={"error": True},
+            )
+
+        sessions_dir = str(self.store.sessions_dir)
+        args = [
+            "rg",
+            "-nH",
+            "-i",  # Case-insensitive to match Python's re.IGNORECASE
+            "--no-messages",
+            "--field-match-separator=|",
+            "--regexp",
+            pattern,
+            sessions_dir,
+        ]
+
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            # Fallback to Python search if rg is not available
+            result = await self._search_python(pattern, limit, after=after, before=before)
+            result.metadata["backend"] = "python_fallback"
+            return result
+
+        stdout, stderr = await proc.communicate()
+        output = stdout.decode("utf-8", errors="replace")
+        error_output = stderr.decode("utf-8", errors="replace")
+
+        # Exit codes: 0 = matches found, 1 = no matches, 2 = errors (may still have output)
+        if proc.returncode == 1 or (proc.returncode == 2 and not output.strip()):
+            return ToolResult(
+                output="No matches found",
+                metadata={"matches": 0, "sessions": 0, "truncated": False, "backend": "rg"},
+                title=pattern,
+            )
+        if proc.returncode not in (0, 2):
+            return ToolResult(
+                output=f"ripgrep failed: {error_output.strip() or 'unknown error'}",
+                metadata={"error": True, "backend": "rg"},
+            )
+
+        matches = []
+        sessions_with_matches: Dict[str, str] = {}
+
+        for line in output.splitlines():
+            if not line:
+                continue
+            # Format: file|line|text
+            parts = line.split("|", 2)
+            if len(parts) < 3:
+                continue
+            file_path, line_num_str, line_text = parts
+            try:
+                line_num = int(line_num_str)
+            except ValueError:
+                continue
+
+            session_id = Path(file_path).stem
+
+            # Build display text and context around match
+            display_text = line_text
+            try:
+                data = json.loads(line_text)
+                role = data.get("role", "")
+                content = data.get("content", "")
+                display_text = f"{role}: {content}"
+            except Exception:
+                pass
+
+            match_obj = regex.search(display_text) or regex.search(line_text)
+            if not match_obj:
+                # rg matched raw JSON; keep a short preview for context
+                context = display_text[:200] + ("..." if len(display_text) > 200 else "")
+            else:
+                start = max(0, match_obj.start() - 100)
+                end = min(len(display_text), match_obj.end() + 100)
+                context = display_text[start:end]
+                if start > 0:
+                    context = "..." + context
+                if end < len(display_text):
+                    context = context + "..."
+
+            if session_id not in sessions_with_matches:
+                meta = await self.store.get_session_metadata_async(session_id)
+                sessions_with_matches[session_id] = meta.get("date", "")
+
+            # Date-range filtering: skip matches from sessions outside the range
+            # Dates may have time suffixes like "2023/05/20 (Sat) 03:38", so use
+            # startswith for boundary inclusion: a date starting with "2023/05/20"
+            # should match both after="2023/05/20" and before="2023/05/20".
+            if after or before:
+                session_date = sessions_with_matches[session_id]
+                if not session_date:
+                    continue  # Skip sessions with no date when filtering
+                if after and not session_date.startswith(after) and session_date < after:
+                    continue
+                if before and not session_date.startswith(before) and session_date > before:
+                    continue
+
+            matches.append(
+                {
+                    "session_id": session_id,
+                    "line": line_num,
+                    "context": context,
+                    "date": sessions_with_matches[session_id],
+                }
+            )
+
+            if len(matches) >= limit:
+                break
+
+        if not matches:
+            return ToolResult(
+                output="No matches found",
+                metadata={"matches": 0, "sessions": 0, "truncated": False, "backend": "rg"},
+                title=pattern,
+            )
+
+        def get_date(m):
+            d = m.get("date", "")
+            return d if d else "0000/00/00"
+
+        matches.sort(key=get_date, reverse=True)
+
+        output_lines = [
+            f"Found {len(matches)} matches in {len(sessions_with_matches)} sessions (sorted by date, newest first)"
+        ]
+        output_lines.append("")
+
+        current_session = None
+        for match in matches:
+            if match["session_id"] != current_session:
+                if current_session:
+                    output_lines.append("")
+                current_session = match["session_id"]
+                date_str = f" ({match['date']})" if match["date"] else ""
+                output_lines.append(f"{match['session_id']}{date_str}:")
+            output_lines.append(f"  Line {match['line']}: {match['context']}")
+
+        truncated = len(matches) >= limit
+        if truncated:
+            output_lines.append("")
+            output_lines.append("(Results truncated. Try a more specific pattern.)")
+
+        # Build lines_by_session so downstream can use targeted reads
+        lines_by_session: Dict[str, List[int]] = {}
+        for m in matches:
+            lines_by_session.setdefault(m["session_id"], []).append(m["line"])
+
+        return ToolResult(
+            output="\n".join(output_lines),
+            metadata={
+                "matches": len(matches),
+                "sessions": list(sessions_with_matches.keys()),
+                "truncated": truncated,
+                "backend": "rg",
+                "lines_by_session": lines_by_session,
             },
             title=pattern,
         )
@@ -498,19 +774,19 @@ class ToolExecutor:
 
 def get_all_tools() -> List[Dict[str, Any]]:
     """Get all available tools."""
-    return [TOOL_SEARCH, TOOL_READ, TOOL_FIND, TOOL_LIST, TOOL_DONE]
+    return [TOOL_SEARCH, TOOL_SEARCH_RG, TOOL_READ, TOOL_FIND, TOOL_LIST, TOOL_DONE]
 
 
 def get_explore_tools() -> List[Dict[str, Any]]:
     """Tools for explore agent - search and find."""
-    return [TOOL_SEARCH, TOOL_FIND, TOOL_LIST, TOOL_DONE]
+    return [TOOL_SEARCH, TOOL_SEARCH_RG, TOOL_FIND, TOOL_LIST, TOOL_DONE]
 
 
 def get_search_tools() -> List[Dict[str, Any]]:
     """Tools for search/read agent - focused reading."""
-    return [TOOL_READ, TOOL_SEARCH, TOOL_DONE]
+    return [TOOL_READ, TOOL_SEARCH, TOOL_SEARCH_RG, TOOL_DONE]
 
 
 def get_verify_tools() -> List[Dict[str, Any]]:
     """Tools for verify agent - all tools."""
-    return [TOOL_SEARCH, TOOL_READ, TOOL_FIND, TOOL_DONE]
+    return [TOOL_SEARCH, TOOL_SEARCH_RG, TOOL_READ, TOOL_FIND, TOOL_DONE]

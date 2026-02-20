@@ -127,6 +127,21 @@ async def run_agent(run_id: str, ws: WebSocket):
         store = ArtifactStore(str(store_path))
         llm = OpenAIChatModel()
         
+        # Sub-agent LLM: set USE_CEREBRAS=1 for fast inference, or leave unset for default
+        import os
+        subagent_llm = None
+        use_cerebras = os.getenv("USE_CEREBRAS", "0") == "1"
+        
+        if use_cerebras and os.getenv("CEREBRAS_API_KEY"):
+            try:
+                from llm import CerebrasLLM
+                subagent_llm = CerebrasLLM(model="qwen-3-235b-a22b-instruct-2507")
+                await send(ws, {"type": "system", "message": "Using Cerebras for sub-agents (10x faster)"})
+            except Exception as e:
+                await send(ws, {"type": "system", "message": f"Cerebras unavailable: {e}"})
+        else:
+            await send(ws, {"type": "system", "message": "Using default LLM for sub-agents"})
+        
         start_time = time.time()
         result = await run_orchestrator(
             store=store,
@@ -136,6 +151,7 @@ async def run_agent(run_id: str, ws: WebSocket):
             trace_output_dir=trace_dir,
             question_date=run.get("question_date"),
             event_callback=on_event,
+            subagent_llm=subagent_llm,
         )
         duration = time.time() - start_time
         

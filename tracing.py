@@ -97,6 +97,7 @@ class SubAgentTrace:
     tool_calls: List[ToolTrace] = field(default_factory=list)
     summary: Optional[str] = None
     findings_count: int = 0
+    findings: List[Dict[str, Any]] = field(default_factory=list)
     sessions_touched: List[str] = field(default_factory=list)
     error: Optional[str] = None
     
@@ -116,6 +117,7 @@ class SubAgentTrace:
             "tool_calls": [t.to_dict() for t in self.tool_calls],
             "summary": self.summary,
             "findings_count": self.findings_count,
+            "findings": self.findings,
             "sessions_touched": self.sessions_touched,
             "error": self.error,
         }
@@ -249,6 +251,7 @@ class Tracer:
         trace: SubAgentTrace,
         summary: Optional[str] = None,
         findings_count: int = 0,
+        findings: Optional[List[Dict[str, Any]]] = None,
         sessions_touched: Optional[List[str]] = None,
         error: Optional[str] = None,
     ):
@@ -256,6 +259,7 @@ class Tracer:
         trace.end_time = time.time()
         trace.summary = summary
         trace.findings_count = findings_count
+        trace.findings = findings or []
         trace.sessions_touched = sessions_touched or []
         trace.error = error
         

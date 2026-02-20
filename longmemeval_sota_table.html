@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LongMemEval Accuracy (State of the Art)</title>
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  body {
+    background: #000000;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    color: #e0e0e0;
+    display: flex;
+    justify-content: center;
+    padding: 48px 40px;
+  }
+
+  .container {
+    max-width: 900px;
+    width: 100%;
+  }
+
+  h1 {
+    font-size: 28px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 32px;
+    letter-spacing: -0.3px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  thead th {
+    text-align: left;
+    font-size: 15px;
+    font-weight: 600;
+    color: #b0b0b0;
+    padding: 14px 16px;
+    border-bottom: 1px solid #333;
+  }
+
+  thead th:nth-child(3),
+  thead th:nth-child(4) {
+    text-align: center;
+  }
+
+  tbody td {
+    padding: 16px 16px;
+    font-size: 15px;
+    color: #999;
+    border-bottom: 1px solid #2a2a2a;
+  }
+
+  tbody td:nth-child(3),
+  tbody td:nth-child(4) {
+    text-align: center;
+  }
+
+  tbody tr:last-child td {
+    color: #ffffff;
+    font-weight: 600;
+    border-bottom: none;
+  }
+
+  .footnote {
+    margin-top: 28px;
+    font-size: 13px;
+    font-style: italic;
+    color: #666;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+  <div class="container">
+    <h1>LongMemEval Accuracy (State of the Art)</h1>
+    <table>
+      <thead>
+        <tr>
+          <th>System</th>
+          <th>Architecture</th>
+          <th>S Accuracy</th>
+          <th>M Accuracy</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Naive RAG</td>
+          <td>Vector retrieval</td>
+          <td>52.0%</td>
+          <td>-</td>
+        </tr>
+        <tr>
+          <td>Full-context GPT-4o</td>
+          <td>Brute force</td>
+          <td>60.2%</td>
+          <td>-</td>
+        </tr>
+        <tr>
+          <td>Zep</td>
+          <td>Temporal knowledge graphs</td>
+          <td>71.2%</td>
+          <td>-</td>
+        </tr>
+        <tr>
+          <td>LongMemEval optimized RAG</td>
+          <td>Enhanced retrieval</td>
+          <td>72.0%</td>
+          <td>-</td>
+        </tr>
+        <tr>
+          <td>Supermemory + GPT-5</td>
+          <td>Structured memory engine</td>
+          <td>84.6%</td>
+          <td>-</td>
+        </tr>
+        <tr>
+          <td>Emergence</td>
+          <td>Enhanced RAG</td>
+          <td>86.0%</td>
+          <td>-</td>
+        </tr>
+        <tr>
+          <td>Hindsight + Gemini 3 Pro</td>
+          <td>Four-network + TEMPR + CARA</td>
+          <td>91.4%</td>
+          <td>-</td>
+        </tr>
+        <tr>
+          <td>DMD (ours)</td>
+          <td>Agentic</td>
+          <td>96.4%</td>
+          <td>85.5%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="footnote">There is limited published work on LongMemEval_M; DMD's result is, to our knowledge, the first reported at this scale.</p>
+  </div>
+</body>
+</html>

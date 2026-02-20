@@ -530,11 +530,15 @@ def main():
     parser.add_argument("--questions", "-n", type=int, default=50, help="Number of questions to run")
     parser.add_argument("--dataset", "-d", type=str, default="data/longmemeval_50.json", help="Path to dataset")
     parser.add_argument("--indices", "-i", type=str, default=None, help="Comma-separated question indices to run (e.g., '72,77,79')")
+    parser.add_argument("--indices-file", type=str, default=None, help="Path to file containing comma-separated indices")
     args = parser.parse_args()
     
-    # Parse indices if provided
+    # Parse indices if provided (file takes precedence)
     question_indices = None
-    if args.indices:
+    if args.indices_file:
+        with open(args.indices_file) as f:
+            question_indices = [int(i.strip()) for i in f.read().strip().split(",")]
+    elif args.indices:
         question_indices = [int(i.strip()) for i in args.indices.split(",")]
     
     # Generate run ID

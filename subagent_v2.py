@@ -12,7 +12,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
 
 from models import LLMCall, ToolCall
 from store import ArtifactStore
@@ -44,6 +44,8 @@ class SubAgentFinding:
     item: str
     source: str
     quote: str = ""
+    lines: List[int] = field(default_factory=list)
+    why: str = ""
 
 
 @dataclass
@@ -61,7 +63,7 @@ class SubAgentResult:
             "agent_type": self.agent_type.value,
             "summary": self.summary,
             "findings": [
-                {"item": f.item, "source": f.source, "quote": f.quote}
+                {"item": f.item, "source": f.source, "quote": f.quote, "lines": f.lines, "why": f.why}
                 for f in self.findings
             ],
             "sessions": self.sessions,
@@ -100,11 +102,20 @@ async def run_subagent(
     max_iterations: int = 8,
     context: Optional[Dict[str, Any]] = None,
     tracer: Optional["Tracer"] = None,
+    event_callback: Optional[Callable] = None,
 ) -> SubAgentResult:
     """
     Run a sub-agent to completion.
     """
     agent_id = f"sub-{agent_type.value}-{int(time.time() * 1000) % 100000}"
+    
+    # Helper to emit events (fire-and-forget)
+    async def emit(event_type: str, **data):
+        if event_callback:
+            try:
+                await event_callback(event_type, {"agent_id": agent_id, **data})
+            except:
+                pass
     start_time = time.time()
     
     # Start tracing
@@ -128,6 +139,8 @@ async def run_subagent(
     executor = ToolExecutor(store)
     sessions_touched: List[str] = []
     search_matches: List[Dict[str, Any]] = []  # For auto-extraction if needed
+    # Accumulate line numbers from search results for auto-injection into findings
+    _lines_by_session: Dict[str, List[int]] = {}
     
     for iteration in range(max_iterations):
         # On second-to-last iteration, nudge to finish
@@ -136,6 +149,9 @@ async def run_subagent(
                 "role": "user",
                 "content": "⚠️ Last iteration - call done() NOW with your findings!",
             })
+        
+        # Emit iteration start
+        asyncio.create_task(emit("subagent_iter", iteration=iteration + 1, max_iterations=max_iterations, agent_type=agent_type.value))
         
         # Call LLM
         try:
@@ -153,6 +169,11 @@ async def run_subagent(
                 iterations=iteration + 1,
             )
         
+        # Debug: log and emit what the LLM returned
+        tool_names = [tc.name for tc in result.tool_calls] if result.tool_calls else []
+        logger.info(f"[{agent_id}] iter={iteration+1}/{max_iterations} tools={tool_names}")
+        asyncio.create_task(emit("subagent_tools", tools=tool_names, thinking=result.content[:100] if result.content else None))
+        
         # Check for done()
         done_call = next((tc for tc in result.tool_calls if tc.name == "done"), None)
         if done_call:
@@ -160,15 +181,33 @@ async def run_subagent(
             summary = args.get("summary", "No summary")
             findings_raw = args.get("findings", [])
             
-            findings = [
-                SubAgentFinding(
+            findings = []
+            logger.info(f"[{agent_id}] Processing {len(findings_raw)} findings. _lines_by_session keys: {list(_lines_by_session.keys())}")
+            for f in findings_raw:
+                if not isinstance(f, dict):
+                    continue
+                source = f.get("source", "")
+                lines_from_llm = f.get("lines", []) if isinstance(f.get("lines"), list) else []
+                
+                # Log what LLM provided
+                logger.info(f"[{agent_id}] Finding source={source}, LLM provided lines={lines_from_llm}")
+                
+                # Auto-inject line numbers from search results if LLM didn't provide them
+                if not lines_from_llm and source in _lines_by_session:
+                    lines_from_llm = sorted(set(_lines_by_session[source]))
+                    logger.info(f"[{agent_id}] AUTO-INJECTED lines={lines_from_llm} from _lines_by_session")
+                elif lines_from_llm:
+                    logger.info(f"[{agent_id}] Using LLM-provided lines={lines_from_llm}")
+                else:
+                    logger.info(f"[{agent_id}] NO LINES: source={source} not in _lines_by_session")
+                
+                findings.append(SubAgentFinding(
                     item=f.get("item", ""),
-                    source=f.get("source", ""),
+                    source=source,
                     quote=f.get("quote", ""),
-                )
-                for f in findings_raw
-                if isinstance(f, dict)
-            ]
+                    lines=lines_from_llm,
+                    why=f.get("why", ""),
+                ))
             
             elapsed = int((time.time() - start_time) * 1000)
             logger.info(f"[{agent_id}] done in {elapsed}ms, {len(findings)} findings")
@@ -179,6 +218,7 @@ async def run_subagent(
                     subagent_trace,
                     summary=summary,
                     findings_count=len(findings),
+                    findings=[{"item": f.item, "source": f.source, "quote": f.quote, "lines": f.lines, "why": f.why} for f in findings],
                     sessions_touched=list(set(sessions_touched)),
                 )
 
@@ -237,12 +277,33 @@ async def run_subagent(
                     tracer.tool_end(tool_traces[tc.id], result_preview=preview, metadata=tool_result.metadata)
                 
                 # Track sessions from search/read results
+                meta = tool_result.metadata
                 if tc.name in ("search", "read", "find"):
-                    meta = tool_result.metadata
                     if "sessions" in meta and isinstance(meta["sessions"], list):
                         sessions_touched.extend(meta["sessions"])
                     if tc.name == "read" and tc.arguments.get("session_id"):
                         sessions_touched.append(tc.arguments["session_id"])
+                
+                # Accumulate line numbers from search results
+                if tc.name in ("search", "search_rg"):
+                    lbs = meta.get("lines_by_session", {})
+                    if lbs:
+                        logger.info(f"[{agent_id}] CAPTURED lines from {tc.name}: {dict(list(lbs.items())[:5])}")
+                    for sid, line_nums in lbs.items():
+                        _lines_by_session.setdefault(sid, []).extend(line_nums)
+                
+                # Emit detailed tool result
+                if tc.name == "search":
+                    pattern = tc.arguments.get("pattern", "?")
+                    match_count = meta.get("matches", 0)
+                    asyncio.create_task(emit("subagent_search", pattern=pattern, matches=match_count))
+                elif tc.name == "read":
+                    session_id = tc.arguments.get("session_id", "?")
+                    asyncio.create_task(emit("subagent_read", session_id=session_id))
+                elif tc.name == "find":
+                    pattern = tc.arguments.get("pattern", "?")
+                    found = meta.get("count", 0)
+                    asyncio.create_task(emit("subagent_find", pattern=pattern, found=found))
                 
                 messages.append({
                     "role": "tool",
@@ -275,6 +336,7 @@ async def run_subagent(
             subagent_trace,
             summary=summary,
             findings_count=len(auto_findings),
+            findings=[{"item": f.item, "source": f.source, "quote": f.quote, "lines": f.lines} for f in auto_findings],
             sessions_touched=sessions_touched,
             error="max_iterations",
         )
@@ -295,6 +357,7 @@ async def run_subagents_parallel(
     llm: OpenAIChatModel,
     max_iterations: int = 8,
     tracer: Optional["Tracer"] = None,
+    event_callback: Optional[Callable] = None,
 ) -> List[SubAgentResult]:
     """Run multiple sub-agents in parallel."""
     
@@ -307,6 +370,7 @@ async def run_subagents_parallel(
             max_iterations=max_iterations,
             context=task.get("context"),
             tracer=tracer,
+            event_callback=event_callback,
         )
     
     results = await asyncio.gather(*[run_one(t) for t in tasks], return_exceptions=True)

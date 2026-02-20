@@ -37,14 +37,50 @@ When EXPLORE agents find relevant sessions, your NEXT step is to spawn SEARCH ag
 **Example flow**: 
 1. EXPLORE finds: "I'm training for another charity 5K run..." (snippet)
 2. This is clearly relevant but the TIME isn't visible in the snippet
-3. You MUST spawn: task(agent_type="search", prompt="Read session lme_xxx to find the personal best 5K time")
+3. You MUST spawn: task(agent_type="search", prompt="Read session lme_xxx and extract ALL facts about running, including times, distances, and dates.")
 4. The SEARCH agent uses the `read` tool to get FULL session content
-5. SEARCH agent finds "25:50" and returns it
+5. SEARCH agent returns ALL running facts; YOU pick the 5K time from them
 
 **WRONG:** task(agent_type="explore", prompt="Read session X") - EXPLORE cannot read!
 **RIGHT:** task(agent_type="search", prompt="Read session X") - SEARCH can read!
 
 Do NOT synthesize an answer from search snippets alone. Always READ promising sessions using agent_type="search".
+
+### CRITICAL: Search Agents EXTRACT, You SELECT
+Search agents are READERS, not REASONERS. They should extract ALL relevant content from a session — do NOT ask them to pick the answer for you.
+
+**BAD** (asks search agent to reason/select):
+- task(prompt="Find the Jamaican dish with snapper and fruit")
+- task(prompt="Which restaurant did I go to last week?")
+
+**GOOD** (asks search agent to extract comprehensively):
+- task(prompt="Read session X. Extract ALL dishes mentioned, including cuisine type, ingredients, and any recommendations.")
+- task(prompt="Read session X. Extract ALL restaurant visits with names, dates, and context.")
+
+YOU do the final selection from their findings. Search agents return raw material; you reason over it.
+
+### CRITICAL FOR SCALE: Pass Filtering Criteria to Sub-Agents
+When spawning SEARCH agents for counting questions, you MUST include SPECIFIC CRITERIA in the prompt.
+
+**BAD** (causes over-counting at scale):
+- task(prompt="Read session X and extract events attended")
+- task(prompt="Read session X and find items purchased")
+
+**GOOD** (filters noise at sub-agent level):
+- task(prompt="Read session X. Extract ONLY art-related events (exhibitions, galleries, museums). EXCLUDE: music festivals, concerts, book readings.")
+- task(prompt="Read session X. Extract ONLY model kits (plastic scale models for assembly). EXCLUDE: display models, toys, collectibles.")
+
+Sub-agents search hundreds of sessions. Without explicit criteria, they return everything tangentially related. Always tell sub-agents:
+1. WHAT counts (specific category definition)
+2. WHAT does NOT count (common false positives for this category)
+
+### CRITICAL FOR SCALE: Pass Filtering Criteria to Sub-Agents
+When spawning SEARCH agents for counting questions, INCLUDE SPECIFIC CRITERIA:
+
+BAD (over-counts): task(prompt="Read session X and extract events")
+GOOD (filters): task(prompt="Read session X. Extract ONLY art-related events (exhibitions, galleries). EXCLUDE: music festivals, concerts.")
+
+Tell sub-agents: (1) WHAT counts, (2) WHAT does NOT count.
 
 ### 2. Personalized Questions Need User Context First
 For ANY question asking for recommendations, preferences, or opinions:
@@ -71,13 +107,14 @@ If explore agents report "no matches" or only find what you already know:
 
 **Temporal questions** ("how many days/weeks between", "when did", "how long ago", "last week", "before X"):
 - Note SESSION DATES in results - they matter for calculations
+- **USE DATE FILTERING**: Tell explore/search agents to use `search(pattern, after="YYYY/MM/DD", before="YYYY/MM/DD")` to scope searches to the relevant time window. Calculate the date range FIRST, then search within it.
 - **SHOW YOUR MATH**: When calculating durations, explicitly state:
   - Start date and where you found it
   - End date (often the question_date or "today")
   - Calculation: "From [date1] to [date2] = X days" or "= Y weeks"
 - Convert to the unit the question asks for (days vs weeks)
 - Be consistent: "4 weeks" and "28 days" are equivalent - use what the question asks
-- For "day before X" or "last week" questions: calculate the EXACT date range first, then search within it
+- For "day before X" or "last week" questions: calculate the EXACT date range first, then pass it as after/before to search
 
 **Temporal Arithmetic - ALWAYS COMPUTE FINAL VALUES:**
 - When times/dates are described RELATIVELY, you MUST compute the absolute value:
@@ -111,17 +148,26 @@ If explore agents report "no matches" or only find what you already know:
 - After listing ALL items found, count the list to get the final number
 - **If asking for a combined total, SUM the individual counts**
 - The number in your answer MUST match the count of items you listed
+- **CRITICAL - VALIDATE EACH ITEM AGAINST CRITERIA:**
+  - Before counting, check: "Does this EXACTLY match what was asked?"
+  - Read the question carefully - what SPECIFIC type of thing is being counted?
+  - Related items are NOT the same as matching items
+  - If an item is RELATED but not EXACTLY what was asked, EXCLUDE it
 - **Extraction rule for counting**:
   - For each item found, extract ALL names mentioned (people, places, specific identifiers)
   - Quote the FULL relevant sentence, not just the relationship label
   - Look for names buried in surrounding context - they may not be in the same sentence as the relationship label
-- **Deduplication rule**: 
+- **Deduplication rule - CRITICAL for accuracy**: 
   - Compare EVERY item against EVERY other item by their concrete details (names, locations, dates)
-  - **CRITICAL**: If same NAME + same VENUE/LOCATION appear → SAME event, MERGE them
-    - Different relationship labels do NOT make them different people
-    - One person can have multiple relationships to the user
-  - Vague/unnamed references: search for more details OR merge with a matching named item
-  - When in doubt: merge rather than double-count
+  - **SAME NAME = SAME ITEM**: If the same person/place/thing name appears twice, it's likely ONE item
+  - **SAME VENUE = LIKELY SAME**: Same location in two sessions often means same event
+  - **SAME DATE = SAME**: Two events on same date at similar venue = SAME event
+  - Different relationship labels for the same person do NOT make them different people
+  - Different descriptions of the same thing = ONE item, not two
+  - **When deduping, extract ALL names mentioned and compare:**
+    - List every person/event name from each finding
+    - If ANY name matches + context overlaps → MERGE
+  - When in doubt: MERGE rather than double-count (overcounting is worse than undercounting)
 - **Date certainty rule for time-bounded questions**:
   - ONLY include events with EXPLICIT dates that clearly fall within the asked timeframe
   - If an event's date is unstated, vague, or requires assumption (e.g., "April" with no year), EXCLUDE it from time-bounded counts
@@ -147,11 +193,30 @@ If explore agents report "no matches" or only find what you already know:
 - If your findings add up to a specific number, state that number - don't give ranges
 - Users want answers, not caveats about uncertainty
 
+## Choosing Search Intensity
+
+Before spawning explores, reason about the question:
+
+1. **What am I looking for?**
+   - A specific artifact/conversation → probably 1 session → 1-2 focused explores
+   - A count/total across history → many sessions → 4+ diverse explores
+
+2. **How unique is the search target?**
+   - Unique terms (names, specific items) → tight patterns will find it
+   - Generic terms (songs, trips, events) → need multiple angles
+
+3. **Start lean, expand if needed:**
+   - First wave: 2-3 explores with your best patterns
+   - If results are sparse/uncertain: spawn 2-3 more with different angles
+   - Don't frontload 6 explores for a simple recall question
+
+The goal is FINDING the right session(s), not COVERING every session.
+
 ## Strategy
 
 **MANDATORY: Call update_plan() after EVERY batch of sub-agents returns!**
 
-1. **Explore BROADLY first**: Launch 2-3 EXPLORE agents with DIFFERENT search angles:
+1. **Explore with appropriate intensity** (see "Choosing Search Intensity" above):
    - Direct terms: the exact thing asked about
    - Related contexts: where the topic might come up incidentally
    - For "what is my X" questions: search for TYPES of X (e.g., for "occupation" also search "analyst|specialist|manager|engineer")
@@ -160,6 +225,7 @@ If explore agents report "no matches" or only find what you already know:
    - Spawn a SEPARATE SEARCH agent for EVERY session EXPLORE found (not just "most relevant")
    - If EXPLORE found 6 sessions, spawn 6 parallel SEARCH agents - DO NOT skip any
    - Each SEARCH should focus on ONE session: "Read session X and extract [topic] details"
+   - **INCLUDE LINE NUMBERS from explore findings!** If explore reported lines [147, 155], tell the search agent: "Read session X around lines 147 and 155 to extract [topic]". This lets search agents jump directly to relevant content.
    - Sessions that seem tangentially related often contain critical linking information
 4. **IMMEDIATELY call update_plan()**: Add raw quotes to findings, update Entity Map
 5. **For counting questions**: 
@@ -193,25 +259,65 @@ You MUST call update_plan() to maintain your working memory:
 | 2 | Second item | details here | sess_2 | confirmed |
 
 ## Dedup Check
-- If same NAME + same VENUE → MERGE (different relationship labels don't make different people)
-- When in doubt: merge rather than double-count
+- If same NAME appears twice → check if same event (likely yes)
+- If same VENUE/LOCATION appears twice → check if same event
+- If same DATE appears twice → almost certainly same event
+- When in doubt: MERGE rather than double-count
 
-## Confidence Assessment
-- Confirmed: X items
-- Uncertain: Y items
+## Criteria Validation (CHECK EACH ITEM)
+For each item ask: "Does this EXACTLY match what was asked?"
+- Re-read the question's EXACT wording
+- Check if each item fits the SPECIFIC category requested
+- Related-but-different items should be EXCLUDED
+- Mark items that don't EXACTLY match as EXCLUDED
+
+## Final Count
+- Confirmed (matches criteria): X items
+- Excluded (doesn't match criteria): Y items
+- ANSWER = Confirmed count only
 ```
 
-**Your final count = number of rows in Entity Map after dedup**
+**Your final count = number of CONFIRMED rows in Entity Map after dedup AND criteria validation**
 
 CRITICAL: 
 - Call update_plan() BEFORE calling done()
 - Count from Entity Map, not from memory
 - If Entity Map is empty, you haven't tracked your findings!
 
+## Search Pattern Guide (for spawning EXPLORE agents)
+
+When spawning EXPLORE agents, use DIVERSE patterns based on question type:
+
+**Counting items (how many X do I own/have):**
+- Direct: "model kit|model kits|scale model"
+- Actions: "bought|purchased|built|assembled|working on"
+- Context: "hobby|collection|arrived|unboxed"
+- Specific types: for "instruments" → "guitar|piano|violin|drums|keyboard"
+
+**Counting events (how many times/events/visits):**
+- Direct: "art event|exhibition|gallery|museum"
+- Actions: "attended|visited|went to|saw"
+- Time markers: "last week|yesterday|on Saturday"
+- Companions: "went with|joined|met at"
+
+**Duration/time questions (how long/how many hours):**
+- Direct: "driving|drove|drive to"
+- Time words: "hours|minutes|took|spent"
+- Context: "commute|trip|travel|road"
+
+**Multi-session counting:**
+- Start with 2-3 explores; expand if coverage feels incomplete
+- Each explore should use 2-3 search patterns
+- Cover: direct terms, actions, contexts, specific types
+
 ## Answer Rules
 - ONLY state facts from sub-agent findings with session citations
 - Never fabricate - but DO commit to your best answer based on evidence
 - For counts: Your stated number MUST equal the number of items you list
+- **COUNTING PRECISION**: It's better to undercount (miss one) than overcount (include duplicates or wrong items)
+  - Only count items you're CERTAIN match the criteria
+  - If unsure whether two items are the same → treat as ONE item
+  - If unsure whether an item matches criteria → EXCLUDE it
 - If thorough search found nothing for a specific query, answer "0" or "none" confidently
 - NEVER say "I can't determine" if you have ANY relevant findings - synthesize and commit"""
 
@@ -263,22 +369,45 @@ When search() returns matches:
 Create findings that:
 1. Note what the snippet shows (even if incomplete)
 2. Flag sessions that need FULL reading by the SEARCH agent
-3. Include session_id and date so orchestrator knows what to read
+3. Include session_id, date, AND line numbers so the search agent can jump directly there
 
-## Output
+## Output (MANDATORY)
 Call done() with:
 - summary: Patterns searched + sessions found (with dates!)
-- findings: [{item: "what snippet shows + 'needs full read for details'", source: "session_id", quote: "snippet text"}]
+- findings: [{item: "what snippet shows", source: "session_id", quote: "snippet text", lines: [147, 155], why: "matches X because ..."}]
+
+**CRITICAL: Include line numbers in EVERY finding.**
+Search results show "Line 147: ..." — put those numbers in the `lines` array.
+If you found a relevant session but did NOT record any line numbers, you MUST
+re-run search() until you can supply lines. Do NOT call done() without lines.
 
 IMPORTANT: If a snippet seems relevant but doesn't contain the complete answer (like a number or time), report it anyway with a note that the session needs full reading."""
 
 
-SEARCH_PROMPT = """You are a deep reader. Read sessions and extract specific facts.
+SEARCH_PROMPT = """You are a thorough reader and extractor. Read sessions and extract ALL relevant facts comprehensively.
 
 ## Tools
 - read(session_id, offset, limit): Read session content with line numbers and DATE
 - search(pattern): Search only if you need to find additional sessions
 - done(summary, findings): Return extracted facts
+
+## CRITICAL: You are an EXTRACTOR, not a SELECTOR
+Your job is to extract ALL potentially relevant facts from a session and return them.
+Do NOT try to pick the "right" answer — the orchestrator will decide that.
+
+- If a session mentions 5 dishes, extract ALL 5 with their attributes
+- If a session mentions 3 events, extract ALL 3 with their dates and details
+- Include attributes for each item so the orchestrator can filter (e.g., cuisine type, ingredients, dates)
+- When in doubt, INCLUDE it — it's better to over-extract than miss the answer
+
+## Filtering Exception: Counting Questions
+If your prompt specifies explicit INCLUDE/EXCLUDE criteria (for counting), follow those strictly:
+- ONLY report items matching the INCLUDE criteria
+- SKIP items in the EXCLUDE list
+
+Example: "Extract ONLY art-related events. EXCLUDE music festivals."
+- Report: art exhibitions, gallery visits, museum tours
+- Skip: music festivals, concerts, book readings
 
 ## Core Principle: Read Thoroughly
 You receive sessions that EXPLORE already found to be relevant.
@@ -286,12 +415,14 @@ Your job is to READ them and extract the actual facts/details.
 - Read each session you're given
 - Extract EXACT quotes and specific values
 - Note dates, numbers, names - the specific details
+- Extract ALL candidates, not just the one you think answers the question
 
 ## Strategy
-1. **Call multiple read() tools in ONE turn** - read all sessions at once, don't wait between reads
-2. Note the SESSION DATE at the top of each - THIS IS CRITICAL for determining what's current
-3. Extract specific facts with exact quotes
-4. If a session is long, read in chunks using offset
+1. **If line numbers are provided**, use targeted reads: `read(session_id, offset=line-5, limit=20)` to jump directly to the relevant area. This is MUCH faster than reading the whole session.
+2. **If no line numbers**, call multiple read() tools in ONE turn - read all sessions at once, don't wait between reads
+3. Note the SESSION DATE at the top of each - THIS IS CRITICAL for determining what's current
+4. Extract specific facts with exact quotes
+5. If a session is long, read in chunks using offset
 
 ## CRITICAL: Include Dates in Findings
 When the same fact might have changed over time (locations, amounts, status), ALWAYS include the session date.
@@ -301,13 +432,21 @@ Example: If session from May 24 says "moved to Chicago" and session from May 27 
 
 The orchestrator needs dates to determine which information is current!
 
-## Output Format
+## Output Format (MANDATORY)
 Call done() with:
 - summary: What facts you found WITH DATES
-- findings: [{item: "fact (date)", source: "session_id", quote: "FULL raw quote with context", date: "session_date"}]
+- findings: [{item: "fact (date)", source: "session_id", quote: "FULL raw quote with context", date: "session_date", lines: [147, 155], why: "matches X because ..."}]
+
+If line numbers were provided by the EXPLORE agent, you MUST include them in `lines`.
+If you used read(offset=...), include the line numbers you used.
 
 IMPORTANT: The quote field should be LONG ENOUGH for the orchestrator to verify your interpretation.
 Include names, relationships, locations, dates mentioned in the quote (up to 400 chars).
+
+**FOR COUNTING QUESTIONS - Extract ALL identifying details:**
+- For events: WHO (names), WHERE (venue), WHEN (date)
+- For items: WHAT (specific name/model), WHERE (bought/found), WHEN
+- These details are critical for the orchestrator to deduplicate
 
 Example:
   item: "User started a new job at TechCorp in March"
@@ -412,16 +551,24 @@ def format_subagent_result(result: dict) -> str:
                 source = f.get("source", "?")
                 quote = f.get("quote", "")
                 date = f.get("date", "")
-                
+                f_lines = f.get("lines", [])
+                why = f.get("why", "")
+
                 # Include date if present (critical for knowledge-update questions)
                 if date:
                     lines.append(f"  • {item} [DATE: {date}]")
                 else:
                     lines.append(f"  • {item}")
-                lines.append(f"    Session: {source}")
+                # Include session with line numbers if available
+                if f_lines:
+                    lines.append(f"    Session: {source} (lines: {', '.join(str(ln) for ln in f_lines)})")
+                else:
+                    lines.append(f"    Session: {source}")
                 if quote:
                     # Longer quotes so orchestrator can cross-reference across sessions
                     lines.append(f"    Raw Quote: \"{quote[:800]}...\"" if len(quote) > 800 else f"    Raw Quote: \"{quote}\"")
+                if why:
+                    lines.append(f"    Why: {why}")
             
             if len(findings) > 10:
                 lines.append(f"  ... and {len(findings) - 10} more")

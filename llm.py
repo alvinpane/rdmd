@@ -3,6 +3,8 @@ Async OpenAI API client for DMD2.
 
 Uses the Responses API with httpx.AsyncClient.
 Includes built-in retry logic for transient errors.
+
+Also includes CerebrasLLM for fast sub-agent inference.
 """
 
 from __future__ import annotations
@@ -18,6 +20,116 @@ import httpx
 from models import LLMToolCall, LLMToolCallResult, LLMUsage
 
 logger = logging.getLogger(__name__)
+
+
+class CerebrasLLM:
+    """
+    Async Cerebras client using standard Chat Completions API.
+    
+    Cerebras offers ~2000+ tokens/sec inference - ideal for sub-agents.
+    Uses OpenAI-compatible API format.
+    """
+    
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model: str = "llama3.1-8b",
+        timeout: float = 60.0,
+        temperature: Optional[float] = None,
+    ):
+        self.api_key = api_key or os.getenv("CEREBRAS_API_KEY")
+        if not self.api_key:
+            raise RuntimeError("CEREBRAS_API_KEY not set.")
+        self.model = model
+        self.base_url = "https://api.cerebras.ai/v1"
+        self.timeout = timeout
+        self.temperature = temperature
+    
+    def _convert_tool_format(self, tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Convert Responses API tool format to Chat Completions format."""
+        converted = []
+        for tool in tools:
+            if "function" in tool:
+                # Already in correct format
+                converted.append(tool)
+            else:
+                # Convert flat format to nested format
+                converted.append({
+                    "type": "function",
+                    "function": {
+                        "name": tool.get("name", ""),
+                        "description": tool.get("description", ""),
+                        "parameters": tool.get("parameters", {}),
+                    }
+                })
+        return converted
+    
+    async def call_with_tools(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        tool_choice: str = "auto",
+    ) -> LLMToolCallResult:
+        """Call Cerebras API with tools."""
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        
+        # Convert tools to Chat Completions format
+        converted_tools = self._convert_tool_format(tools)
+        
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "tools": converted_tools,
+            "parallel_tool_calls": True,
+        }
+        
+        if tool_choice != "auto":
+            payload["tool_choice"] = tool_choice
+        
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
+        
+        url = f"{self.base_url}/chat/completions"
+        
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+        
+        # Extract response
+        choice = data.get("choices", [{}])[0]
+        message = choice.get("message", {})
+        
+        content = message.get("content", "")
+        
+        # Extract tool calls
+        tool_calls = []
+        for tc in message.get("tool_calls", []):
+            func = tc.get("function", {})
+            args = func.get("arguments", "{}")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except:
+                    args = {}
+            tool_calls.append(LLMToolCall(
+                id=tc.get("id", ""),
+                name=func.get("name", ""),
+                arguments=args,
+            ))
+        
+        # Extract usage
+        usage_data = data.get("usage", {})
+        usage = LLMUsage(
+            prompt_tokens=usage_data.get("prompt_tokens", 0),
+            completion_tokens=usage_data.get("completion_tokens", 0),
+            total_tokens=usage_data.get("total_tokens", 0),
+        ) if usage_data else None
+        
+        return LLMToolCallResult(content=content, tool_calls=tool_calls, usage=usage)
 
 
 class LLMTimeoutError(Exception):
@@ -42,7 +154,7 @@ class OpenAIChatModel:
         self,
         api_key: Optional[str] = None,
         model: str = "gpt-5.2-codex",
-        timeout: float = 120.0,
+        timeout: float = 180.0,
         temperature: Optional[float] = None,
     ):
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
@@ -140,6 +252,7 @@ class OpenAIChatModel:
         
         # Should not reach here, but handle gracefully
         raise LLMTransientError(f"Failed after {max_retries} retries: {last_error}")
+
     
     def _extract_text(self, response: Dict[str, Any]) -> str:
         """Extract text content from response."""
@@ -258,6 +371,7 @@ class OpenAIChatModel:
             return json.loads(text)
         except Exception:
             return {}
+
     
     async def chat(
         self,
